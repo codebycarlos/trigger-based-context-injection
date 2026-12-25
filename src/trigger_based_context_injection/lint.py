@@ -17,6 +17,8 @@ PROBE_PATHS = tuple(
     " app/models/user.rb db/schema.sql scripts/build.sh docs/guide.md config/app.yml"
     " package.json tests/test_app.py assets/logo.svg bin/run api/v1/Server.java".split()
 )
+WINDOW = 3  # corpus lines joined to test a pattern that spans lines
+WINDOW_SHARE = 0.50  # an `added_text` pattern hitting more windows than this is broad
 LIST_SHARE = 0.40  # the same limit for all of an instruction's patterns together
 UNLESS_SHARE = 0.50  # `unless` cancelling more than this would silence the instruction
 OTHER_FILE_SHARE = 0.90  # the limit when `paths` only names files unlike CORPUS
@@ -176,13 +178,35 @@ def _shares(patterns: Sequence[Pattern[str]]) -> Tuple[List[float], float]:
     return [len(one) / len(CORPUS) for one in hits], len(union) / len(CORPUS)
 
 
+def _catch_all(globs: Sequence[Glob]) -> List[str]:
+    matched = sum(1 for path in PROBE_PATHS if any(g.matches(path) for g in globs))
+    if matched / len(PROBE_PATHS) > CATCH_ALL_SHARE:
+        return ["glob %s" % ", ".join(g.source for g in globs)]
+    return []
+
+
+def _broad_text(patterns: Sequence[Pattern[str]]) -> List[str]:
+    windows = ["\n".join(CORPUS[i : i + WINDOW]) for i in range(len(CORPUS) - WINDOW + 1)]
+    details = []
+    with _watchdog() as dog:
+        for pattern in patterns:
+            share = sum(dog.search(pattern, window) for window in windows) / len(windows)
+            if share > WINDOW_SHARE:
+                details.append(
+                    "pattern %s matches %.0f%% of runs of %d ordinary code lines"
+                    % (pattern.pattern, share * 100, WINDOW)
+                )
+    return details
+
+
 def check_broad(instruction: Instruction) -> Tuple[Finding, ...]:
     details = []
     patterns = instruction.added + instruction.removed
-    if not patterns and instruction.paths:
-        matched = sum(1 for path in PROBE_PATHS if any(g.matches(path) for g in instruction.paths))
-        if matched / len(PROBE_PATHS) > CATCH_ALL_SHARE:
-            details.append("glob %s" % ", ".join(g.source for g in instruction.paths))
+    if instruction.any_change:
+        details += _catch_all(instruction.any_change)
+    details += _broad_text(instruction.added_text + instruction.removed_text)
+    if not instruction.has_patterns and instruction.paths:
+        details += _catch_all(instruction.paths)
     elif patterns:
         other = bool(instruction.paths) and not any(map(_is_code, instruction.paths))
         limit = OTHER_FILE_SHARE if other else BROAD_SHARE
@@ -215,7 +239,7 @@ def _check_exclusions(instruction: Instruction) -> List[str]:
     """`exclude` and `unless` entries that cancel most of what the instruction is for."""
     details = []
     if instruction.exclude:
-        for glob in instruction.paths:
+        for glob in instruction.paths + instruction.any_change:
             paths = [p for s in glob.alternatives if "**" in s for p in _deep_paths(s)]
             if paths and all(any(x.matches(p) for x in instruction.exclude) for p in paths):
                 details.append("exclude cancels everything below folders in glob " + glob.source)
@@ -235,16 +259,32 @@ def check_narrow(instruction: Instruction) -> Tuple[Finding, ...]:
         return ()
     details = []
     changes = [example_change(e) for e in instruction.match]
-    for glob in instruction.paths:
-        only = replace(instruction, paths=(glob,), exclude=(), added=(), removed=(), unless=())
+    bare = replace(
+        instruction, paths=(), exclude=(), any_change=(), unless_changed=(),
+        added=(), removed=(), added_text=(), removed_text=(), unless=(),
+    )
+    for glob in instruction.paths + instruction.any_change:
+        only = replace(bare, paths=(glob,))
         if not any(evaluate_file(only, c).applies for c in changes):
             details.append("glob %s is satisfied by no match example" % glob.source)
     for side, patterns in (("added", instruction.added), ("removed", instruction.removed)):
         for pattern in patterns:
             with _watchdog() as dog:
-                hit = any(e.side == side and dog.search(pattern, e.text or "") for e in instruction.match)
+                hit = any(
+                    e.side == side and any(dog.search(pattern, t) for t in (e.text or "").split("\n"))
+                    for e in instruction.match
+                )
             if not hit:
                 details.append("%s pattern %s hits no match example" % (side, pattern.pattern))
+    for side, patterns in (
+        ("added", instruction.added_text),
+        ("removed", instruction.removed_text),
+    ):
+        for pattern in patterns:
+            with _watchdog() as dog:
+                hit = any(e.side == side and dog.search(pattern, e.text or "") for e in instruction.match)
+            if not hit:
+                details.append("%s_text pattern %s hits no match example" % (side, pattern.pattern))
     details += _check_exclusions(instruction)
     return tuple(_finding(instruction, "narrow", d) for d in details)
 

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from .diff import DiffError, parse_diff
+from .diff import DiffError, FileChange, parse_diff, parse_path_list
 from .lint import Finding, lint_instructions
 from .match import Match, Trace, evaluate_file, match_instructions
 from .instructions import InstructionError, InstructionSet, SkippedInstruction, load_instructions
@@ -21,7 +21,7 @@ EXIT_FINDINGS = 1
 EXIT_USAGE = 2
 
 
-CONDITIONS = ("paths", "exclude", "patterns", "unless")
+CONDITIONS = ("others", "paths", "exclude", "patterns", "unless")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,7 +33,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="instructions directory, may repeat (default: %s)" % DEFAULT_INSTRUCTIONS,
     )
     diff = argparse.ArgumentParser(add_help=False)
-    diff.add_argument("--diff", metavar="FILE", help="unified diff to read (default: stdin)")
+    source = diff.add_mutually_exclusive_group()
+    source.add_argument("--diff", metavar="FILE", help="unified diff to read (default: stdin)")
+    source.add_argument(
+        "--changed-files",
+        metavar="FILE",
+        help='list of changed paths, one per line, instead of a diff ("-" for stdin)',
+    )
     output = argparse.ArgumentParser(add_help=False)
     output.add_argument("--format", choices=("json", "text"), default="text")
 
@@ -76,6 +82,12 @@ def read_diff(path: Optional[str]) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def read_changes(args: argparse.Namespace) -> Sequence[FileChange]:
+    if args.changed_files is not None:
+        return parse_path_list(read_diff(args.changed_files))
+    return parse_diff(read_diff(args.diff))
+
+
 def to_report(
     matches: Sequence[Match],
     findings: Sequence[Finding],
@@ -102,6 +114,8 @@ def to_report(
             ],
             "total": len(match.hits),
         }
+        if match.unchecked:
+            entry["unchecked"] = True
         if include_body:
             entry["body"] = match.instruction.body
         matched.append(entry)
@@ -152,6 +166,8 @@ def render_text(report: Dict[str, Any]) -> str:
         if instruction["description"]:
             title += ": " + instruction["description"]
         out.append(_clean(title))
+        if instruction.get("unchecked"):
+            out.append("  lines not checked: only paths were given")
         if not instruction["why"]:
             out.append("  always applies")
         out.extend(_hit_line(hit) for hit in instruction["why"])
@@ -175,7 +191,9 @@ def render_text(report: Dict[str, Any]) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def render_explain(instruction_id: str, traces: Sequence[Trace]) -> str:
+def render_explain(
+    instruction_id: str, traces: Sequence[Trace], names: Sequence[str] = CONDITIONS[1:]
+) -> str:
     out = [_clean("Instruction %s" % instruction_id)]
     if not traces:
         out.append("The diff is empty, so nothing can match.")
@@ -183,12 +201,14 @@ def render_explain(instruction_id: str, traces: Sequence[Trace]) -> str:
         verdict = "applies" if trace.failed is None else "does not apply"
         out.extend(["", _clean("%s: %s" % (trace.path, verdict))])
         status = "pass"
-        for name in CONDITIONS:
+        for name in names:
             if name == trace.failed:
                 out.append("  %-8s  FAILED (first failure)" % name)
                 status = "not reached"
             else:
                 out.append("  %-8s  %s" % (name, status))
+        if trace.unchecked:
+            out.append("  lines not checked: only paths were given")
         if trace.failed is None:
             out.extend(
                 _hit_line(vars(hit)) for hit in trace.hits[:MAX_HITS] if hit.line is not None
@@ -213,7 +233,7 @@ def _emit(report: Dict[str, Any], output_format: str) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     instruction_set = _load(args)
-    changes = parse_diff(read_diff(args.diff))
+    changes = read_changes(args)
     report = to_report(
         match_instructions(instruction_set.instructions, changes),
         lint_instructions(instruction_set),
@@ -258,9 +278,13 @@ def cmd_explain(args: argparse.Namespace) -> int:
             hint = ", did you mean %s?" % close[0] if close else ""
             raise InstructionError("unknown instruction %s%s" % (instruction_id, hint))
     else:
-        changes = parse_diff(read_diff(args.diff))
-        traces = [evaluate_file(instruction, change) for change in changes]
-        sys.stdout.write(render_explain(instruction_id, traces))
+        changes = read_changes(args)
+        traces = [evaluate_file(instruction, change, changes) for change in changes]
+        names = CONDITIONS if instruction.unless_changed else CONDITIONS[1:]
+        if not changes and instruction.empty_diff:
+            sys.stdout.write("Instruction %s\nApplies: it asks to run on an empty diff.\n" % instruction_id)
+        else:
+            sys.stdout.write(render_explain(instruction_id, traces, names))
     if findings:
         sys.stdout.write("\nFindings:\n" + "\n".join(map(_finding_line, findings)) + "\n")
     return EXIT_FINDINGS if findings else EXIT_OK

@@ -113,7 +113,7 @@ If an instruction applies to every change, use `always: true` instead of trigger
 
 ## Limits
 
-- It only matches text, one line at a time, so it can pick the wrong instruction or miss one.
+- It only matches text in changed lines, so it can pick the wrong instruction or miss one.
 - There has to be a change. Asking a question won't trigger anything.
 - Someone has to write the instructions and keep them up to date.
 - Nobody has measured yet whether it makes a model follow instructions better.

@@ -51,9 +51,14 @@ Pass arguments as a list.
 | `description` | string | Shown in output |
 | `paths` | list of globs | File must match one; omitted means any path |
 | `exclude` | list of globs | File must match none |
-| `added`, `removed` | list of regexes | Changed-line patterns |
+| `added`, `removed` | list of regexes | Patterns tested on one changed line at a time |
+| `added_text`, `removed_text` | list of regexes | Patterns tested on all of a file's added, or removed, lines joined |
 | `unless` | list of regexes | Cancels a hit on a line it also matches |
-| `always` | boolean | Applies to any non-empty diff; excludes all five trigger keys above |
+| `flags` | list | `multiline`, `ascii`, or both, for every pattern in the file |
+| `any_change` | list of globs | Any change to one of these is enough, without a pattern |
+| `unless_changed` | list of globs | Does not apply when any file in the diff matches |
+| `always` | boolean | Applies to any non-empty diff; excludes every trigger key above |
+| `empty_diff` | boolean | With `always`, applies to an empty diff too |
 | `match`, `skip` | list of examples | Must apply, must not apply |
 | `allow` | list of `code: reason` | Silences `broad`, `narrow` or `untested` for this instruction; a reason is required |
 
@@ -66,11 +71,23 @@ and any other syntax are errors, and an unknown key suggests the closest known o
 
 ## Matching
 
-- An instruction applies when **one file** passes the path test and, if the instruction has `added` or
-  `removed`, has a changed line that hits. Conditions never combine across files.
-- List entries are alternatives. `added` and `removed` are alternatives to each other.
-- Patterns are Python `re.search` over one changed line without its `+` or `-`. Context
-  lines never match. Multi-line constructs are not supported.
+- An instruction applies when **one file** passes the path test and, if the instruction has
+  patterns, has changed lines that hit. Only `unless_changed` looks at other files.
+- List entries are alternatives. All four pattern keys are alternatives to each other.
+- `added` and `removed` are Python `re.search` over one changed line without its `+` or `-`.
+  Context lines never match.
+- `added_text` and `removed_text` search a file's added, or removed, lines joined with a
+  newline, so a pattern can span lines. Lines from separate hunks sit next to each other. A
+  side with no lines is not searched. `^` and `$` mean the start and end of the joined text
+  unless `flags` has `multiline`, and `.` does not cross a newline without `(?s)`. A hit is
+  reported on the line where the match starts, once per pattern and file. `unless` cancels a
+  match when it hits any line the match covers, and the search goes on.
+- A single pattern can set its own flags inline, such as `(?m)` or `(?a)`.
+- `any_change` is an alternative to the patterns: `paths` still limits where the patterns are
+  tested, not `any_change`. `exclude` limits both. It needs at least one pattern, because
+  without one `paths` already does this.
+- `unless_changed` is tested against every path in the diff, including the file itself and
+  both names of a rename.
 - Without patterns, any change to a matching path applies, including delete, rename,
   binary and mode-only changes. Renames and copies test the old and new paths; either
   may qualify, and `exclude` is tested against the same path.
@@ -115,8 +132,8 @@ apply" without rewriting them. Detection is by file name.
 | Code | Reported when |
 |---|---|
 | `invalid` | Bad frontmatter, key, glob or regex, or no trigger and not `always` |
-| `broad` | With no patterns, `paths` matching over 75% of a built-in list of paths; a pattern hitting over 20% of a built-in corpus of code lines, or all patterns together over 40% (90% when `paths` names only other kinds of file) |
-| `narrow` | A `paths` entry that no `match` example satisfies, an `added`/`removed` pattern that hits no `match` example, `exclude` cancelling everything below folders, or `unless` hitting over 50% of the corpus |
+| `broad` | With no patterns, `paths` matching over 75% of a built-in list of paths; a pattern hitting over 20% of a built-in corpus of code lines, or all patterns together over 40% (90% when `paths` names only other kinds of file); an `added_text`/`removed_text` pattern hitting over 50% of runs of three corpus lines |
+| `narrow` | A `paths` or `any_change` entry that no `match` example satisfies, a pattern that hits no `match` example, `exclude` cancelling everything below folders, or `unless` hitting over 50% of the corpus |
 | `untested` | Fewer than two distinct `match` examples or no `skip` example (`always` and imported instructions are exempt) |
 | `failed` | A `match` example does not apply, or a `skip` example does |
 
@@ -131,23 +148,31 @@ other finding **still matches**: a lint failure never makes an instruction silen
 `path: line` is an added line. `path: -line` is a removed line. A leading `+` marks an
 added line whose text starts with `-` or `+`. One space after the colon is a separator and
 is not part of the line. A bare path is a change with no lines, for path-only instructions.
+For several lines, double-quote the example and separate them with `\n`, as in
+`"src/a.py: try:\n    pass"`. An example is a diff of one file, so to test `unless_changed`
+use a `skip` example whose own path matches it.
 
 ## Command line
 
 ```
-trigger-based-context-injection check   [--instructions DIR] [--diff FILE] [--format json|text] [--body]
+trigger-based-context-injection check   [--instructions DIR] [--diff FILE | --changed-files FILE] [--format json|text] [--body]
 trigger-based-context-injection lint    [--instructions DIR] [--format json|text]
-trigger-based-context-injection explain INSTRUCTION_ID [--instructions DIR] [--diff FILE]
+trigger-based-context-injection explain INSTRUCTION_ID [--instructions DIR] [--diff FILE | --changed-files FILE]
 ```
 
 The diff is read from stdin unless `--diff` names a file, for example
 `git diff main... | python3 -m trigger_based_context_injection check`. `--instructions` may repeat. `check` also lints.
+`--changed-files` takes one path per line, as `git diff --name-only` writes them. With no lines
+to test, an instruction that has patterns applies to every file that passes its path test and
+is marked `unchecked`, so nothing is dropped in silence. An instruction with patterns and no
+`paths` therefore applies to any listed file.
+
 `--body` adds instruction text to the output. `explain` shows each condition per file and which
 failed first.
 
 Exit codes: 0 no findings (with or without matches), 1 any finding, 2 bad usage, unreadable
 or malformed input, or a missing or empty instructions directory. An empty diff is valid and
-matches nothing.
+matches only instructions with `empty_diff: true`.
 
 ## Output
 
@@ -165,7 +190,8 @@ matches nothing.
 ```
 
 A path-only hit has `null` for `side`, `line`, `pattern` and `text`; an `always` instruction has an
-empty `why`. `why` holds at most five hits per instruction and `total` counts all of them. Line
+empty `why`. A match made only from paths, because `--changed-files` was used, has
+`"unchecked": true`; the key is absent otherwise. `why` holds at most five hits per instruction and `total` counts all of them. Line
 numbers come from the new file for additions and the old file for removals. Instructions are
 sorted by id and hits by path, line and side. Fields are only added within a version.
 
@@ -191,8 +217,8 @@ It decodes Git's quoted paths and rejects combined (merge) diffs.
 
 ## Limits, to repeat in the guide
 
-Patterns are line-based. Python `re` has no timeout, so each search runs under a CPU-time
-limit on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are
+Python `re` has no timeout, so each search runs under a CPU-time
+limit (a search over a file's joined lines gets five times as long) on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are
 refused, which misses some slow patterns. Either case is an error with exit code 2, never a
 silent non-match. Trust instruction files as you trust code.
 

@@ -69,11 +69,34 @@ instruction has a mistake, and an example GitHub Actions workflow. For Claude Co
 | `paths` | A changed file matches one of these globs |
 | `exclude` | ...and matches none of these |
 | `added`, `removed` | ...and an added or removed line matches one of these regular expressions |
+| `added_text`, `removed_text` | ...or all the added, or removed, lines together match one, so a pattern can span lines |
 | `unless` | ...on a line that does not also match one of these |
+| `flags` | Changes how the patterns read: `multiline`, `ascii` |
+| `any_change` | A changed file matches one of these globs, whatever its lines say |
+| `unless_changed` | ...and no file in the diff matches one of these |
 | `always: true` | The diff is not empty |
+| `empty_diff: true` | With `always`, even when the diff is empty |
 
-One file has to pass every condition. Unchanged lines never count. `match` and `skip` are
+Apart from `any_change`, which is enough by itself, and `unless_changed`, which looks at the
+whole diff, one file has to pass every condition. Unchanged lines never count. `match` and `skip` are
 examples that must and must not trigger. The [specification](spec.md) has the details.
+
+This one asks for a test when code changes and no test does:
+
+```yaml
+paths: ['src/**/*.py']
+unless_changed: ['tests/**']
+```
+
+And this one catches an error being ignored over two lines:
+
+```yaml
+paths: ['**/*.py']
+added_text: ['except\b.*:\n\s*pass\b']
+```
+
+If all you have is a list of changed files, pass it with `--changed-files`. Patterns cannot be
+tested without the lines, so those instructions are picked by path and marked as not checked.
 
 It also reads Claude Code (`.claude/rules`), Cursor (`*.mdc`) and Copilot
 (`*.instructions.md`) files, using their paths only. Point `--instructions` at their folder. The
@@ -104,7 +127,8 @@ untested  untested: no skip example  [examples/weak-instructions/untested.md]
 
 ## Limits
 
-- Patterns see one changed line at a time.
+- Patterns see only changed lines. `added_text` joins them, including lines that are far apart
+  in the file.
 - A trigger is text matching. It does not understand the code, so it can pick an instruction that
   does not matter or miss one that does.
 - The linter's judgements are estimates. It does not measure triggers against your

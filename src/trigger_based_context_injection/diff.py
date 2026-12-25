@@ -45,6 +45,7 @@ class FileChange:
     new_path: Optional[str]  # None for a deleted file
     lines: Tuple[Line, ...] = ()
     binary: bool = False
+    lines_unknown: bool = False  # from a list of paths, so no pattern can be tested
 
     @property
     def paths(self) -> Tuple[str, ...]:
@@ -331,3 +332,24 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
     if not changes:
         raise DiffError("no file changes found; is this a unified diff?")
     return tuple(changes)
+
+
+def parse_path_list(text: str) -> Tuple[FileChange, ...]:
+    """One changed path per line, as `git diff --name-only` writes them.
+
+    Raises DiffError when the input is a diff.
+    """
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    paths = []
+    for row in text.split("\n"):
+        row = row[:-1] if row.endswith("\r") else row
+        if row.startswith(("diff --git ", "@@ ")):
+            raise DiffError("this is a diff, not a list of paths; pass it with --diff")
+        if not row.strip():
+            continue
+        path = decode_path(row)
+        while path.startswith("./"):
+            path = path[2:]
+        paths.append(path)
+    return tuple(FileChange(p, p, lines_unknown=True) for p in dict.fromkeys(paths))

@@ -14,9 +14,14 @@ Value = Union[str, bool, List[str]]
 
 FORMATS = ("native", "claude", "cursor", "copilot")
 
-_LIST_KEYS = ("paths", "exclude", "added", "removed", "unless", "match", "skip", "allow")
-_KEYS = ("description", "always") + _LIST_KEYS
-_TRIGGER_KEYS = ("paths", "exclude", "added", "removed", "unless")
+_PATTERN_KEYS = ("added", "removed", "added_text", "removed_text")
+_TRIGGER_KEYS = (
+    ("paths", "exclude", "any_change") + _PATTERN_KEYS + ("unless", "unless_changed", "flags")
+)
+_LIST_KEYS = _TRIGGER_KEYS + ("match", "skip", "allow")
+_BOOL_KEYS = ("always", "empty_diff")
+_KEYS = ("description",) + _BOOL_KEYS + _LIST_KEYS
+_FLAGS = {"ascii": re.ASCII, "multiline": re.MULTILINE}
 _ALLOWABLE = ("broad", "narrow", "untested")
 _KEY_LINE = re.compile(r"([A-Za-z_][\w-]*):(?:[ \t]+(.*))?\Z")
 _ITEM_LINE = re.compile(r"([ \t]*)-(?:[ \t]+(.*))?\Z")
@@ -103,6 +108,15 @@ class Instruction:
     match: Tuple[Example, ...] = ()
     skip: Tuple[Example, ...] = ()
     allow: Tuple[Tuple[str, str], ...] = ()  # (code, reason)
+    any_change: Tuple[Glob, ...] = ()  # an alternative to the patterns
+    added_text: Tuple[Pattern[str], ...] = ()  # over all of a file's added lines
+    removed_text: Tuple[Pattern[str], ...] = ()
+    unless_changed: Tuple[Glob, ...] = ()  # tested against every file in the diff
+    empty_diff: bool = False
+
+    @property
+    def has_patterns(self) -> bool:
+        return bool(self.added or self.removed or self.added_text or self.removed_text)
 
 
 @dataclass(frozen=True)
@@ -423,18 +437,36 @@ def parse_instruction(
     description = data.get("description", "")
     if not isinstance(description, str):
         raise InstructionError("'description' must be a string")
-    always = data.get("always", False)
-    if not isinstance(always, bool):
-        raise InstructionError("'always' must be true or false")
+    switches = {key: data.get(key, False) for key in _BOOL_KEYS}
+    for key, value in switches.items():
+        if not isinstance(value, bool):
+            raise InstructionError("%r must be true or false" % key)
+    always = bool(switches["always"])
+    if switches["empty_diff"] and not always:
+        raise InstructionError("'empty_diff' needs 'always: true'")
 
+    patterned = any(lists[key] for key in _PATTERN_KEYS)
     if always:
         clashes = [key for key in _TRIGGER_KEYS if key in data]
         if clashes:
             raise InstructionError("'always' cannot be combined with %s" % ", ".join(clashes))
-    elif not (lists["paths"] or lists["added"] or lists["removed"]):
+    elif not (lists["paths"] or patterned):
         raise InstructionError("no trigger: add paths, added or removed, or set always: true")
-    if lists["unless"] and not (lists["added"] or lists["removed"]):
-        raise InstructionError("'unless' needs 'added' or 'removed'")
+    for key in ("unless", "any_change", "flags"):
+        if lists[key] and not patterned:
+            raise InstructionError("%r needs a pattern such as 'added' or 'removed'" % key)
+    flags = 0
+    for name in lists["flags"]:
+        if name not in _FLAGS:
+            raise InstructionError("unknown flag %r, use %s" % (name, " or ".join(sorted(_FLAGS))))
+        flags |= _FLAGS[name]
+    globs = {
+        key: tuple(compile_glob(one) for one in lists[key])
+        for key in ("paths", "exclude", "any_change", "unless_changed")
+    }
+    patterns = {
+        key: _compile_patterns(lists[key], flags) for key in _PATTERN_KEYS + ("unless",)
+    }
 
     allow = []
     for entry in lists["allow"]:
@@ -451,23 +483,21 @@ def parse_instruction(
         format=format,
         description=description,
         body=instruction_body,
-        paths=tuple(compile_glob(one) for one in lists["paths"]),
-        exclude=tuple(compile_glob(one) for one in lists["exclude"]),
-        added=_compile_patterns(lists["added"]),
-        removed=_compile_patterns(lists["removed"]),
-        unless=_compile_patterns(lists["unless"]),
         always=always,
+        empty_diff=bool(switches["empty_diff"]),
+        **globs,
+        **patterns,
         match=tuple(parse_example(one) for one in lists["match"]),
         skip=tuple(parse_example(one) for one in lists["skip"]),
         allow=tuple(allow),
     )
 
 
-def _compile_patterns(sources: Sequence[str]) -> Tuple[Pattern[str], ...]:
+def _compile_patterns(sources: Sequence[str], flags: int) -> Tuple[Pattern[str], ...]:
     compiled = []
     for source in sources:
         try:
-            compiled.append(re.compile(source))
+            compiled.append(re.compile(source, flags))
         except (re.error, ValueError, OverflowError, RecursionError) as error:
             raise InstructionError("bad regex %r: %s" % (source, error)) from None
     return tuple(compiled)
