@@ -1,8 +1,8 @@
 # Trigger-based context injection
 
 **This is a technique for giving an AI model only the instructions that matter for the change you
-just made.** The technique is the main thing here, and you can build it into your own tools. The
-command in this repo is one small example of it.
+just made.** You can build the technique into your own tools, and the
+command in this repo is just one small example of it.
 
 It works like this:
 
