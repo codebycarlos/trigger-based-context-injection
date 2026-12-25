@@ -1,9 +1,9 @@
 # Example GitHub Actions workflow, inactive where it is.
 # To use it:
 #   - copy it to .github/workflows/trigger-based-context-injection.yml beside your instructions
-#   - vendor the package at tools/trigger-based-context-injection/trigger_based_context_injection/
+#   - change v0.1.0 below to the release you want
 #
-# The pull request supplies both instructions and tool: advice, not a security control.
+# The pull request supplies the instructions: advice, not a security control.
 name: trigger-based-context-injection
 
 on:
@@ -22,18 +22,20 @@ jobs:
           fetch-depth: 0 # the merge base is needed for base...head
           persist-credentials: false
 
+      - name: Install a released version
+        run: pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.1.0
+
       - name: Which instructions apply to this pull request
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PYTHONPATH: tools/trigger-based-context-injection
         run: |
           git diff --no-color --no-ext-diff --find-renames --submodule=short \
             "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pr.diff"
 
           status=0
-          python3 -m trigger_based_context_injection check --diff "$RUNNER_TEMP/pr.diff" \
+          trigger-based-context-injection check --diff "$RUNNER_TEMP/pr.diff" \
             > "$RUNNER_TEMP/report.txt" || status=$?
 
           cat "$RUNNER_TEMP/report.txt"

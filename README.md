@@ -48,7 +48,7 @@ later, and there's nothing to install:
 ```sh
 git clone https://github.com/codebycarlos/trigger-based-context-injection.git
 cd trigger-based-context-injection
-python3 -m trigger_based_context_injection check --instructions examples/instructions --diff examples/diffs/data.diff
+PYTHONPATH=src python3 -m trigger_based_context_injection check --instructions examples/instructions --diff examples/diffs/data.diff
 ```
 
 It reads an example change and prints the instructions that match, and why. It doesn't contact any

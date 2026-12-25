@@ -173,11 +173,11 @@ sorted by id and hits by path, line and side. Fields are only added within a ver
 
 | Module | Owns |
 |---|---|
-| `trigger_based_context_injection/instructions.py` | Instruction files, frontmatter, imports, globs, examples |
-| `trigger_based_context_injection/diff.py` | Unified diff parsing |
-| `trigger_based_context_injection/match.py` | The one evaluator used by check, explain and example tests; no I/O |
-| `trigger_based_context_injection/lint.py` | Findings and the line corpus |
-| `trigger_based_context_injection/cli.py` | Arguments, I/O, rendering, exit codes |
+| `src/trigger_based_context_injection/instructions.py` | Instruction files, frontmatter, imports, globs, examples |
+| `src/trigger_based_context_injection/diff.py` | Unified diff parsing |
+| `src/trigger_based_context_injection/match.py` | The one evaluator used by check, explain and example tests; no I/O |
+| `src/trigger_based_context_injection/lint.py` | Findings and the line corpus |
+| `src/trigger_based_context_injection/cli.py` | Arguments, I/O, rendering, exit codes |
 
 Dependencies point one way: `instructions` and `diff` import no sibling, `match` imports both,
 `lint` imports those three, `cli` imports all.

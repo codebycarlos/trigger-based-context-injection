@@ -4,7 +4,16 @@ Trigger-based context injection picks the instructions a diff triggers.
 
 ## Install
 
-From a checkout of this repository:
+Install a released version, so an update can't change things under you:
+
+```sh
+pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.1.0
+```
+
+[Releases](https://github.com/codebycarlos/trigger-based-context-injection/releases) lists the versions.
+Before 1.0, a new minor version may change how things behave.
+
+To work from a checkout instead:
 
 ```sh
 python3 -m venv ~/.venvs/trigger-based-context-injection
@@ -15,7 +24,7 @@ source ~/.venvs/trigger-based-context-injection/bin/activate
 Replace `/path/to/` with where your checkout is, and run the `source` line again in each new
 terminal.
 
-Or skip installing. Set `PYTHONPATH=/path/to/trigger-based-context-injection`, then type
+Or skip installing. Set `PYTHONPATH=/path/to/trigger-based-context-injection/src`, then type
 `python3 -m trigger_based_context_injection` wherever this page says
 `trigger-based-context-injection`.
 

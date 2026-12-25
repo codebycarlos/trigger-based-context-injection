@@ -17,7 +17,7 @@ the specification in the same change.
 Tests use `unittest` and live in `tests/`. From the repository root, run:
 
 ```sh
-python3 -m unittest discover -s tests
+PYTHONPATH=src python3 -m unittest discover -s tests
 ```
 
 A bug fix comes with a test that fails without it.

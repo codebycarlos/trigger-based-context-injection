@@ -31,6 +31,6 @@ python3 -c 'import sys
 sys.path[:] = [p for p in sys.path if p]
 home = sys.argv.pop(1)
 if home:
-    sys.path.insert(0, home)
+    sys.path.insert(0, home + "/src")
 from trigger_based_context_injection.cli import main
 raise SystemExit(main())' "$home" check --instructions "$instructions" --diff "$diff_file"

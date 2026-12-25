@@ -7,7 +7,7 @@ returns the matching instructions as extra context. It never blocks a tool call.
 To install, merge settings.example.json (beside this file) into your project's
 .claude/settings.json and replace /path/to/trigger-based-context-injection with this checkout's path.
 Environment variables:
-  TRIGGER_BASED_CONTEXT_INJECTION_HOME   directory holding the trigger-based-context-injection package
+  TRIGGER_BASED_CONTEXT_INJECTION_HOME   trigger-based-context-injection checkout to run
                    (default: the checkout this file is in)
   TRIGGER_BASED_CONTEXT_INJECTION_INSTRUCTIONS  instructions directory, relative to the repository root
                    (default: .instructions)
@@ -29,7 +29,7 @@ TIMEOUT = 10
 # being edited cannot shadow the package or the standard library.
 BOOTSTRAP = """import sys
 sys.path[:] = [p for p in sys.path if p]
-sys.path.insert(0, sys.argv.pop(1))
+sys.path.insert(0, sys.argv.pop(1) + "/src")
 from trigger_based_context_injection.cli import main
 raise SystemExit(main())"""
 
