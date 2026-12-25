@@ -6,17 +6,17 @@ from pathlib import Path
 from trigger_based_context_injection import lint
 from trigger_based_context_injection.diff import parse_diff
 from trigger_based_context_injection.match import MatchError
-from trigger_based_context_injection.rules import RuleError, compile_glob, load_rules, parse_rule
+from trigger_based_context_injection.instructions import InstructionError, compile_glob, load_instructions, parse_instruction
 
-RULE = "---\npaths: ['src/**']\n---\nbody\n"
+INSTRUCTION = "---\npaths: ['src/**']\n---\nbody\n"
 
 
 def native(front):
-    return parse_rule("---\n%s\n---\nb" % front, "r", "r.md")
+    return parse_instruction("---\n%s\n---\nb" % front, "r", "r.md")
 
 
 def codes(front):
-    return sorted({f.code for f in lint.lint_rule(native(front))})
+    return sorted({f.code for f in lint.lint_instruction(native(front))})
 
 
 class ImportedGlobTests(unittest.TestCase):
@@ -28,14 +28,14 @@ class ImportedGlobTests(unittest.TestCase):
             ("paths: src/** # app", ["src/**"]),
             ('paths: "src/**,lib/**"', ["src/**", "lib/**"]),
         ):
-            rule = parse_rule("---\n%s\n---\nb" % front, "r", "r", "claude")
-            self.assertEqual([g.source for g in rule.paths], expected, front)
+            instruction = parse_instruction("---\n%s\n---\nb" % front, "r", "r", "claude")
+            self.assertEqual([g.source for g in instruction.paths], expected, front)
 
     def test_claude_glob_without_a_slash_matches_at_any_depth(self):
-        rule = parse_rule("---\npaths: ['*.md']\n---\nb", "r", "r", "claude")
-        self.assertTrue(rule.paths[0].matches("docs/a.md"))
-        rule = parse_rule("---\npaths: ['/*.md']\n---\nb", "r", "r", "claude")
-        self.assertFalse(rule.paths[0].matches("docs/a.md"))
+        instruction = parse_instruction("---\npaths: ['*.md']\n---\nb", "r", "r", "claude")
+        self.assertTrue(instruction.paths[0].matches("docs/a.md"))
+        instruction = parse_instruction("---\npaths: ['/*.md']\n---\nb", "r", "r", "claude")
+        self.assertFalse(instruction.paths[0].matches("docs/a.md"))
 
     def test_dot_slash(self):
         self.assertTrue(compile_glob("./src/**").matches("src/a.py"))
@@ -46,34 +46,34 @@ class LoaderTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.top = Path(temporary.name)
-        self.rules = self.top / "rules"
-        self.rules.mkdir()
-        (self.rules / "local.md").write_text(RULE)
+        self.instructions = self.top / "instructions"
+        self.instructions.mkdir()
+        (self.instructions / "local.md").write_text(INSTRUCTION)
         (self.top / "shared").mkdir()
-        (self.top / "shared" / "s.md").write_text(RULE)
+        (self.top / "shared" / "s.md").write_text(INSTRUCTION)
 
     def broken(self):
-        loaded = load_rules([self.rules])
-        self.assertEqual([r.id for r in loaded.rules], ["local"])
+        loaded = load_instructions([self.instructions])
+        self.assertEqual([r.id for r in loaded.instructions], ["local"])
         return [b.id for b in loaded.broken]
 
     def test_outside_links_are_reported_not_read(self):
-        (self.rules / "shared").symlink_to(self.top / "shared")
-        (self.rules / "x.md").symlink_to(self.top / "shared" / "s.md")
+        (self.instructions / "shared").symlink_to(self.top / "shared")
+        (self.instructions / "x.md").symlink_to(self.top / "shared" / "s.md")
         self.assertEqual(self.broken(), ["shared/", "x"])
 
     def test_inside_link_is_read(self):
-        (self.rules / "again.md").symlink_to(self.rules / "local.md")
-        self.assertEqual(len(load_rules([self.rules]).rules), 2)
+        (self.instructions / "again.md").symlink_to(self.instructions / "local.md")
+        self.assertEqual(len(load_instructions([self.instructions]).instructions), 2)
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "needs FIFOs")
     def test_fifo(self):
-        os.mkfifo(self.rules / "r.md")
+        os.mkfifo(self.instructions / "r.md")
         self.assertEqual(self.broken(), ["r"])
 
-    def test_crashing_rules_are_only_broken(self):
-        (self.rules / "a.md").write_text("---\npaths: ['%s']\n---\n" % ("{a}" * 1200))
-        (self.rules / "b.md").write_text("---\nadded: ['(?a)(?u)x']\n---\n")
+    def test_crashing_instructions_are_only_broken(self):
+        (self.instructions / "a.md").write_text("---\npaths: ['%s']\n---\n" % ("{a}" * 1200))
+        (self.instructions / "b.md").write_text("---\nadded: ['(?a)(?u)x']\n---\n")
         self.assertEqual(self.broken(), ["a", "b"])
 
 
@@ -82,34 +82,34 @@ class LinkedDirectoryTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.top = Path(temporary.name).resolve()
-        (self.top / "real" / "rules").mkdir(parents=True)
-        (self.top / "real" / "rules" / "a.md").write_text(RULE)
+        (self.top / "real" / "instructions").mkdir(parents=True)
+        (self.top / "real" / "instructions" / "a.md").write_text(INSTRUCTION)
         (self.top / "project").mkdir()
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.top / "project")
 
     def test_linked_folder_is_refused(self):
-        Path(".rules").symlink_to(self.top / "real" / "rules")
-        for given in (".rules", ".rules/", "../project/.rules", self.top / "project" / ".rules"):
-            with self.assertRaisesRegex(RuleError, "symlink", msg=given):
-                load_rules([Path(given)])
+        Path(".instructions").symlink_to(self.top / "real" / "instructions")
+        for given in (".instructions", ".instructions/", "../project/.instructions", self.top / "project" / ".instructions"):
+            with self.assertRaisesRegex(InstructionError, "symlink", msg=given):
+                load_instructions([Path(given)])
 
     def test_linked_parent_is_refused(self):
         Path(".claude").symlink_to(self.top / "real")
-        with self.assertRaisesRegex(RuleError, "symlink"):
-            load_rules([Path(".claude/rules")])
+        with self.assertRaisesRegex(InstructionError, "symlink"):
+            load_instructions([Path(".claude/rules")])
 
     def test_link_above_the_project_is_allowed(self):
         (self.top / "alias").symlink_to(self.top / "real")
-        self.assertEqual(len(load_rules([self.top / "alias" / "rules"]).rules), 1)
+        self.assertEqual(len(load_instructions([self.top / "alias" / "instructions"]).instructions), 1)
 
     @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid(), "needs a non-root Unix user")
     def test_unreadable_subfolder_is_an_error(self):
-        locked = self.top / "real" / "rules" / "locked"
+        locked = self.top / "real" / "instructions" / "locked"
         locked.mkdir(mode=0)
         self.addCleanup(locked.chmod, 0o700)
-        with self.assertRaisesRegex(RuleError, "cannot read"):
-            load_rules([self.top / "real" / "rules"])
+        with self.assertRaisesRegex(InstructionError, "cannot read"):
+            load_instructions([self.top / "real" / "instructions"])
 
 
 class SlowInputTests(unittest.TestCase):
@@ -118,13 +118,13 @@ class SlowInputTests(unittest.TestCase):
         self.assertFalse(compile_glob("**/a/" * 12 + "b").matches("a/" * 80 + "c"))
 
     def test_glob_length(self):
-        with self.assertRaises(RuleError):
+        with self.assertRaises(InstructionError):
             compile_glob("a" * 501)
 
     def test_lint_search_is_stopped(self):
-        rule = native("added: ['(a+)+$']\nmatch: ['a.py: %s!']" % ("a" * 40))
+        instruction = native("added: ['(a+)+$']\nmatch: ['a.py: %s!']" % ("a" * 40))
         with self.assertRaises(MatchError):
-            lint.check_narrow(rule)
+            lint.check_narrow(instruction)
 
 
 class DiffTests(unittest.TestCase):
@@ -191,8 +191,8 @@ class WeakTriggerTests(unittest.TestCase):
         self.assertEqual(codes(front + self.EXAMPLES), [])
 
     def test_patterns_together(self):
-        rule = native("added: ['=', '^import ', ':$', '[.]', '[{}]', '^\\s+(if|for|return)\\b']")
-        self.assertEqual([f.code for f in lint.check_broad(rule)], ["broad"])
+        instruction = native("added: ['=', '^import ', ':$', '[.]', '[{}]', '^\\s+(if|for|return)\\b']")
+        self.assertEqual([f.code for f in lint.check_broad(instruction)], ["broad"])
 
     def test_good_triggers_pass(self):
         for front in (

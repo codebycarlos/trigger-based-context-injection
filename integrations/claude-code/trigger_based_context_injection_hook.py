@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Claude Code PostToolUse hook: tell the assistant which rules its edit triggers.
+"""Claude Code PostToolUse hook: tell the assistant which instructions its edit triggers.
 
 It diffs the edited file against HEAD, runs `trigger-based-context-injection check` on that diff and
-returns the matching rules as extra context. It never blocks a tool call.
+returns the matching instructions as extra context. It never blocks a tool call.
 
 To install, merge settings.example.json (beside this file) into your project's
 .claude/settings.json and replace /path/to/trigger-based-context-injection with this checkout's path.
 Environment variables:
   TRIGGER_BASED_CONTEXT_INJECTION_HOME   directory holding the trigger-based-context-injection package
                    (default: the checkout this file is in)
-  TRIGGER_BASED_CONTEXT_INJECTION_RULES  rules directory, relative to the repository root
-                   (default: .rules)
+  TRIGGER_BASED_CONTEXT_INJECTION_INSTRUCTIONS  instructions directory, relative to the repository root
+                   (default: .instructions)
 """
 
 from __future__ import annotations
@@ -77,11 +77,11 @@ def file_diff(root: Path, name: str) -> bytes:
     return result.stdout
 
 
-def matched_rules(root: Path, rules: str, diff: bytes) -> List[Dict[str, Any]]:
+def matched_instructions(root: Path, instructions: str, diff: bytes) -> List[Dict[str, Any]]:
     home = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_HOME") or str(Path(__file__).resolve().parents[2])
     result = subprocess.run(
         [sys.executable, "-c", BOOTSTRAP, home,
-         "check", "--rules", rules, "--format", "json", "--body"],
+         "check", "--instructions", instructions, "--format", "json", "--body"],
         cwd=root,
         input=diff,
         capture_output=True,
@@ -95,14 +95,14 @@ def matched_rules(root: Path, rules: str, diff: bytes) -> List[Dict[str, Any]]:
 
 
 def describe(name: str, matched: List[Dict[str, Any]]) -> str:
-    parts = [f"Written rules that apply to the changes in {name}:"]
-    for rule in matched:
-        parts.append(f"\n## {rule['id']}: {rule.get('description', '')}")
-        lines = [str(hit["line"]) for hit in rule.get("why", []) if hit.get("line")]
+    parts = [f"Written instructions that apply to the changes in {name}:"]
+    for instruction in matched:
+        parts.append(f"\n## {instruction['id']}: {instruction.get('description', '')}")
+        lines = [str(hit["line"]) for hit in instruction.get("why", []) if hit.get("line")]
         if lines:
             parts.append(f"Triggered at line {', '.join(lines)}.")
-        if rule.get("body"):
-            parts.append(rule["body"].strip())
+        if instruction.get("body"):
+            parts.append(instruction["body"].strip())
     text = "\n".join(parts)
     if len(text) > MAX_CONTEXT:
         text = text[:MAX_CONTEXT] + "\n[cut: run `trigger-based-context-injection check --body` for the rest]"
@@ -122,15 +122,15 @@ def context_for(event: Dict[str, Any]) -> Optional[str]:
     if top.returncode != 0:
         return None
     root = Path(os.fsdecode(top.stdout.rstrip(b"\n"))).resolve()
-    rules = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_RULES", ".rules")
-    if not (root / rules).is_dir():
+    instructions = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_INSTRUCTIONS", ".instructions")
+    if not (root / instructions).is_dir():
         return None
 
     name = path.relative_to(root).as_posix()
     diff = file_diff(root, name)
     if not diff:
         return None
-    matched = matched_rules(root, rules, diff)
+    matched = matched_instructions(root, instructions, diff)
     return describe(name, matched) if matched else None
 
 

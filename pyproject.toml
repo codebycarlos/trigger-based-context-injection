@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trigger-based-context-injection"
-description = "Which written rules apply to this diff, and why."
+description = "Which written instructions apply to this diff, and why."
 requires-python = ">=3.9"
 readme = "README.md"
 license = "MIT"

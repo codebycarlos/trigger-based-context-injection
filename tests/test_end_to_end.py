@@ -1,4 +1,4 @@
-"""Runs the command line over the invented rules and diffs in examples/."""
+"""Runs the command line over the invented instructions and diffs in examples/."""
 
 import json
 import subprocess
@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RULES = "examples/rules"
+INSTRUCTIONS = "examples/instructions"
 ALWAYS = "review/describe-the-change"
 
-# diff name -> the rule ids that apply besides the `always` rule
+# diff name -> the instruction ids that apply besides the `always` instruction
 EXPECTED = {
     "backend": [
         "python/no-bare-except",
@@ -48,10 +48,10 @@ class EndToEnd(unittest.TestCase):
         return json.loads(result.stdout)
 
     def check(self, name):
-        report = self.report("check", "--rules", RULES, "--diff", diff_path(name))
+        report = self.report("check", "--instructions", INSTRUCTIONS, "--diff", diff_path(name))
         return {match["id"]: match for match in report["matched"]}, report
 
-    def test_each_diff_matches_exactly_its_rules(self):
+    def test_each_diff_matches_exactly_its_instructions(self):
         for name, ids in EXPECTED.items():
             with self.subTest(diff=name):
                 matched, report = self.check(name)
@@ -82,7 +82,7 @@ class EndToEnd(unittest.TestCase):
         hit = matched["python/removed-assertion"]["why"][0]
         self.assertEqual((hit["side"], hit["line"]), ("removed", 3))
 
-    def test_path_only_rule_sees_a_rename_out_of_its_folder(self):
+    def test_path_only_instruction_sees_a_rename_out_of_its_folder(self):
         matched, _ = self.check("data")
         hits = matched["data/migration-review"]["why"]
         self.assertEqual(
@@ -95,39 +95,39 @@ class EndToEnd(unittest.TestCase):
 
     def test_stdin_and_empty_diff(self):
         text = (ROOT / diff_path("frontend")).read_text()
-        piped = self.report("check", "--rules", RULES, stdin=text)
+        piped = self.report("check", "--instructions", INSTRUCTIONS, stdin=text)
         self.assertEqual(len(piped["matched"]), len(EXPECTED["frontend"]) + 1)
-        empty = self.report("check", "--rules", RULES, stdin="")
+        empty = self.report("check", "--instructions", INSTRUCTIONS, stdin="")
         self.assertEqual(empty["matched"], [])
 
     def test_text_output_and_body(self):
-        result = run("check", "--rules", RULES, "--diff", diff_path("ops"), "--body")
+        result = run("check", "--instructions", INSTRUCTIONS, "--diff", diff_path("ops"), "--body")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("security/no-private-key", result.stdout)
         self.assertIn("Remove the key and rotate it.", result.stdout)
 
-    def test_example_rules_lint_clean(self):
-        report = self.report("lint", "--rules", RULES)
+    def test_example_instructions_lint_clean(self):
+        report = self.report("lint", "--instructions", INSTRUCTIONS)
         self.assertEqual(report["findings"], [])
 
-    def test_each_weak_rule_gets_its_own_code(self):
-        report = self.report("lint", "--rules", "examples/weak-rules", code=1)
+    def test_each_weak_instruction_gets_its_own_code(self):
+        report = self.report("lint", "--instructions", "examples/weak-instructions", code=1)
         self.assertEqual(
             {(finding["id"], finding["code"]) for finding in report["findings"]},
             {(code, code) for code in ("broad", "failed", "invalid", "narrow", "untested")},
         )
 
-    def test_explain_shows_the_rule(self):
+    def test_explain_shows_the_instruction(self):
         result = run(
-            "explain", "python/no-shell-true", "--rules", RULES, "--diff", diff_path("backend")
+            "explain", "python/no-shell-true", "--instructions", INSTRUCTIONS, "--diff", diff_path("backend")
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("src/jobs/run.py", result.stdout)
         self.assertIn("src/vendor/shim.py", result.stdout)
 
     def test_usage_errors_exit_2(self):
-        self.assertEqual(run("check", "--rules", "examples/absent").returncode, 2)
-        self.assertEqual(run("check", "--rules", RULES, stdin="not a diff\n").returncode, 2)
+        self.assertEqual(run("check", "--instructions", "examples/absent").returncode, 2)
+        self.assertEqual(run("check", "--instructions", INSTRUCTIONS, stdin="not a diff\n").returncode, 2)
 
 
 if __name__ == "__main__":

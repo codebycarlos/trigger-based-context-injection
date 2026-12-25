@@ -1,6 +1,6 @@
 # Trigger-based context injection specification
 
-Trigger-based context injection answers "which of these written rules apply to this diff,
+Trigger-based context injection answers "which of these written instructions apply to this diff,
 and why". It matches file path globs and regular expressions over changed lines, and its
 linter rejects weak triggers. It uses the Python 3.9+ standard library only, calls no model
 and runs no network or subprocess code.
@@ -22,12 +22,12 @@ Checked against each project's public pages on 25 December 2026. Nothing was run
 does not say how it works, so no comparison is made.
 
 Matching by path and content is not new, and we do not claim it. What this project puts
-together is a model-free answer for a diff, the reason each topic matched, and a linter for
+together is a model-free answer for a diff, the reason each instruction matched, and a linter for
 weak triggers. We have not shown that no other tool does the same.
 
-## Rule files
+## Instruction files
 
-One markdown file per rule in a rules directory (default `.rules/`, searched
+One markdown file per instruction in an instructions directory (default `.instructions/`, searched
 recursively). The id is the path under that directory without its extension.
 
 ```markdown
@@ -55,7 +55,7 @@ Pass arguments as a list.
 | `unless` | list of regexes | Cancels a hit on a line it also matches |
 | `always` | boolean | Applies to any non-empty diff; excludes all five trigger keys above |
 | `match`, `skip` | list of examples | Must apply, must not apply |
-| `allow` | list of `code: reason` | Silences `broad`, `narrow` or `untested` for this rule; a reason is required |
+| `allow` | list of `code: reason` | Silences `broad`, `narrow` or `untested` for this instruction; a reason is required |
 
 ### Frontmatter subset
 
@@ -66,7 +66,7 @@ and any other syntax are errors, and an unknown key suggests the closest known o
 
 ## Matching
 
-- A rule applies when **one file** passes the path test and, if the rule has `added` or
+- An instruction applies when **one file** passes the path test and, if the instruction has `added` or
   `removed`, has a changed line that hits. Conditions never combine across files.
 - List entries are alternatives. `added` and `removed` are alternatives to each other.
 - Patterns are Python `re.search` over one changed line without its `+` or `-`. Context
@@ -83,15 +83,15 @@ everything below. `{a,b}` expands to alternatives. Every other character, includ
 is literal. A leading `/` or `./` is ignored. Dot files get no special treatment. A glob
 holds at most 500 characters and 32 braces.
 
-A link inside a rules directory that resolves outside it is `invalid`, as is anything
+A link inside an instructions directory that resolves outside it is `invalid`, as is anything
 that is not a regular file.
 
-A rules directory that is itself a symlink, or is reached through one below the working
+An instructions directory that is itself a symlink, or is reached through one below the working
 directory, is refused with exit code 2, as is a folder that cannot be listed.
 
-## Importing path-only rule formats
+## Importing path-only instruction formats
 
-Existing instruction files load as path-only rules, so a team can ask "which of these
+Existing instruction files load as path-only instructions, so a team can ask "which of these
 apply" without rewriting them. Detection is by file name.
 
 | Format | Files | Path key | Becomes `always` when |
@@ -107,7 +107,7 @@ apply" without rewriting them. Detection is by file name.
   Cursor and Copilot it is our assumption, and one Cursor example suggests `*.ts` may mean
   the root only, so this tool can match more than Cursor does.
 - `[...]` classes stay literal in every format, although Claude Code reads them as classes.
-- Imported rules have no examples, so `untested` does not apply to them.
+- Imported instructions have no examples, so `untested` does not apply to them.
 - Continue's `regex` is not imported: it tests whole-file content, not changed lines.
 
 ## Linter
@@ -117,69 +117,69 @@ apply" without rewriting them. Detection is by file name.
 | `invalid` | Bad frontmatter, key, glob or regex, or no trigger and not `always` |
 | `broad` | With no patterns, `paths` matching over 75% of a built-in list of paths; a pattern hitting over 20% of a built-in corpus of code lines, or all patterns together over 40% (90% when `paths` names only other kinds of file) |
 | `narrow` | A `paths` entry that no `match` example satisfies, an `added`/`removed` pattern that hits no `match` example, `exclude` cancelling everything below folders, or `unless` hitting over 50% of the corpus |
-| `untested` | Fewer than two distinct `match` examples or no `skip` example (`always` and imported rules are exempt) |
+| `untested` | Fewer than two distinct `match` examples or no `skip` example (`always` and imported instructions are exempt) |
 | `failed` | A `match` example does not apply, or a `skip` example does |
 
 `invalid` and `failed` cannot be allowed. "Narrow" means unexercised by the examples, not
 measured against a repository. These checks are heuristics.
 
-A rule that is `invalid` cannot be matched and is reported in `findings`. A rule with any
-other finding **still matches**: a lint failure never makes a rule silently disappear.
+An instruction that is `invalid` cannot be matched and is reported in `findings`. An instruction with any
+other finding **still matches**: a lint failure never makes an instruction silently disappear.
 
 ### Examples
 
 `path: line` is an added line. `path: -line` is a removed line. A leading `+` marks an
 added line whose text starts with `-` or `+`. One space after the colon is a separator and
-is not part of the line. A bare path is a change with no lines, for path-only rules.
+is not part of the line. A bare path is a change with no lines, for path-only instructions.
 
 ## Command line
 
 ```
-trigger-based-context-injection check   [--rules DIR] [--diff FILE] [--format json|text] [--body]
-trigger-based-context-injection lint    [--rules DIR] [--format json|text]
-trigger-based-context-injection explain RULE_ID [--rules DIR] [--diff FILE]
+trigger-based-context-injection check   [--instructions DIR] [--diff FILE] [--format json|text] [--body]
+trigger-based-context-injection lint    [--instructions DIR] [--format json|text]
+trigger-based-context-injection explain INSTRUCTION_ID [--instructions DIR] [--diff FILE]
 ```
 
 The diff is read from stdin unless `--diff` names a file, for example
-`git diff main... | python3 -m trigger_based_context_injection check`. `--rules` may repeat. `check` also lints.
-`--body` adds rule text to the output. `explain` shows each condition per file and which
+`git diff main... | python3 -m trigger_based_context_injection check`. `--instructions` may repeat. `check` also lints.
+`--body` adds instruction text to the output. `explain` shows each condition per file and which
 failed first.
 
 Exit codes: 0 no findings (with or without matches), 1 any finding, 2 bad usage, unreadable
-or malformed input, or a missing or empty rules directory. An empty diff is valid and
+or malformed input, or a missing or empty instructions directory. An empty diff is valid and
 matches nothing.
 
 ## Output
 
 ```json
 {"version": 1,
- "matched": [{"id": "no-shell-true", "file": ".rules/no-shell-true.md",
+ "matched": [{"id": "no-shell-true", "file": ".instructions/no-shell-true.md",
    "description": "Pass subprocess arguments as a list",
    "why": [{"path": "src/run.py", "glob": "src/**/*.py", "side": "added", "line": 12,
             "pattern": "\\bsubprocess\\.\\w+\\(.*shell=True",
             "text": "subprocess.run(c, shell=True)"}],
    "total": 1}],
- "findings": [{"id": "everything", "file": ".rules/everything.md",
+ "findings": [{"id": "everything", "file": ".instructions/everything.md",
    "code": "broad", "detail": "glob **"}],
  "skipped": []}
 ```
 
-A path-only hit has `null` for `side`, `line`, `pattern` and `text`; an `always` rule has an
-empty `why`. `why` holds at most five hits per rule and `total` counts all of them. Line
-numbers come from the new file for additions and the old file for removals. Rules are
+A path-only hit has `null` for `side`, `line`, `pattern` and `text`; an `always` instruction has an
+empty `why`. `why` holds at most five hits per instruction and `total` counts all of them. Line
+numbers come from the new file for additions and the old file for removals. Instructions are
 sorted by id and hits by path, line and side. Fields are only added within a version.
 
 ## Modules
 
 | Module | Owns |
 |---|---|
-| `trigger_based_context_injection/rules.py` | Rule files, frontmatter, imports, globs, examples |
+| `trigger_based_context_injection/instructions.py` | Instruction files, frontmatter, imports, globs, examples |
 | `trigger_based_context_injection/diff.py` | Unified diff parsing |
 | `trigger_based_context_injection/match.py` | The one evaluator used by check, explain and example tests; no I/O |
 | `trigger_based_context_injection/lint.py` | Findings and the line corpus |
 | `trigger_based_context_injection/cli.py` | Arguments, I/O, rendering, exit codes |
 
-Dependencies point one way: `rules` and `diff` import no sibling, `match` imports both,
+Dependencies point one way: `instructions` and `diff` import no sibling, `match` imports both,
 `lint` imports those three, `cli` imports all.
 
 The diff parser counts hunk lines, so changed text starting `++` is not read as a header.
@@ -194,7 +194,7 @@ It decodes Git's quoted paths and rejects combined (merge) diffs.
 Patterns are line-based. Python `re` has no timeout, so each search runs under a CPU-time
 limit on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are
 refused, which misses some slow patterns. Either case is an error with exit code 2, never a
-silent non-match. Trust rule files as you trust code.
+silent non-match. Trust instruction files as you trust code.
 
 ## Later, not in the first version
 

@@ -2,14 +2,14 @@ import re
 import unittest
 
 from trigger_based_context_injection import lint
-from trigger_based_context_injection.rules import BrokenRule, Rule, RuleSet, compile_glob, parse_example
+from trigger_based_context_injection.instructions import BrokenInstruction, Instruction, InstructionSet, compile_glob, parse_example
 
 
-def rule(paths=(), added=(), removed=(), match=(), skip=(), **extra):
+def instruction(paths=(), added=(), removed=(), match=(), skip=(), **extra):
     extra.setdefault("format", "native")
-    return Rule(
+    return Instruction(
         id=extra.pop("id", "r"),
-        file=".rules/r.md",
+        file=".instructions/r.md",
         paths=tuple(compile_glob(p) for p in paths),
         added=tuple(re.compile(p) for p in added),
         removed=tuple(re.compile(p) for p in removed),
@@ -27,7 +27,7 @@ def good(**changes):
         skip=["src/a.py: run(['ls'])"],
     )
     values.update(changes)
-    return rule(**values)
+    return instruction(**values)
 
 
 def codes(findings):
@@ -35,28 +35,28 @@ def codes(findings):
 
 
 class LintTest(unittest.TestCase):
-    def test_good_rule_is_clean(self):
-        self.assertEqual(lint.lint_rule(good()), ())
+    def test_good_instruction_is_clean(self):
+        self.assertEqual(lint.lint_instruction(good()), ())
 
     def test_catch_all_glob_is_broad_only_without_patterns(self):
         for source in ("**", "**/*", "*/**", "**/**", "{**,zz}", "**/*.*"):
-            self.assertEqual(codes(lint.check_broad(rule(paths=[source]))), ["broad"])
-        self.assertEqual(lint.check_broad(rule(paths=["**"], added=["shell=True"])), ())
+            self.assertEqual(codes(lint.check_broad(instruction(paths=[source]))), ["broad"])
+        self.assertEqual(lint.check_broad(instruction(paths=["**"], added=["shell=True"])), ())
 
     def test_broad_patterns(self):
         for source in (r"", r"x*", r"\w", r"\s*"):
-            self.assertEqual(codes(lint.check_broad(rule(added=[source]))), ["broad"], source)
-        self.assertEqual(codes(lint.check_broad(rule(removed=[r"."]))), ["broad"])
+            self.assertEqual(codes(lint.check_broad(instruction(added=[source]))), ["broad"], source)
+        self.assertEqual(codes(lint.check_broad(instruction(removed=[r"."]))), ["broad"])
 
     def test_specific_patterns_are_not_broad(self):
         for source in (r"\bimport\b", r"\breturn\b", r"\bconsole\.log\(", r"TODO"):
-            self.assertEqual(lint.check_broad(rule(added=[source])), (), source)
+            self.assertEqual(lint.check_broad(instruction(added=[source])), (), source)
 
     def test_broad_share_is_strictly_over_the_threshold(self):
         corpus, lint.CORPUS = lint.CORPUS, ("a", "b", "b", "b", "b")
         try:
-            self.assertEqual(lint.check_broad(rule(added=["a"])), ())
-            self.assertEqual(len(lint.check_broad(rule(added=["b"]))), 1)
+            self.assertEqual(lint.check_broad(instruction(added=["a"])), ())
+            self.assertEqual(len(lint.check_broad(instruction(added=["b"]))), 1)
         finally:
             lint.CORPUS = corpus
 
@@ -68,10 +68,10 @@ class LintTest(unittest.TestCase):
     def test_untested(self):
         one = "src/a.py: run(c, shell=True)"
         self.assertEqual(len(lint.check_untested(good(match=[one, one], skip=[]))), 2)
-        self.assertEqual(lint.check_untested(rule(always=True)), ())
+        self.assertEqual(lint.check_untested(instruction(always=True)), ())
 
-    def test_imported_rules_need_no_examples(self):
-        self.assertEqual(lint.lint_rule(rule(paths=["src/**"], format="cursor")), ())
+    def test_imported_instructions_need_no_examples(self):
+        self.assertEqual(lint.lint_instruction(instruction(paths=["src/**"], format="cursor")), ())
 
     def test_failed_examples(self):
         findings = lint.check_examples(
@@ -82,16 +82,16 @@ class LintTest(unittest.TestCase):
 
     def test_allow_silences_only_allowable_codes(self):
         silenced = good(skip=[], allow=(("untested", "reason"),))
-        self.assertEqual(lint.lint_rule(silenced), ())
+        self.assertEqual(lint.lint_instruction(silenced), ())
         failing = good(skip=["src/a.py: shell=True"], allow=(("failed", "reason"),))
-        self.assertEqual(codes(lint.lint_rule(failing)), ["failed"])
+        self.assertEqual(codes(lint.lint_instruction(failing)), ["failed"])
 
-    def test_broken_rules_are_invalid_and_findings_sorted(self):
-        ruleset = RuleSet(
-            rules=(good(id="b", skip=[]),),
-            broken=(BrokenRule("z", "z.md", "bad"), BrokenRule("a", "a.md", "bad")),
+    def test_broken_instructions_are_invalid_and_findings_sorted(self):
+        instruction_set = InstructionSet(
+            instructions=(good(id="b", skip=[]),),
+            broken=(BrokenInstruction("z", "z.md", "bad"), BrokenInstruction("a", "a.md", "bad")),
         )
-        found = [(f.id, f.code) for f in lint.lint_rules(ruleset)]
+        found = [(f.id, f.code) for f in lint.lint_instructions(instruction_set)]
         self.assertEqual(found, [("a", "invalid"), ("b", "untested"), ("z", "invalid")])
 
 

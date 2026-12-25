@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from .diff import DiffError, parse_diff
-from .lint import Finding, lint_rules
-from .match import Match, Trace, evaluate_file, match_rules
-from .rules import RuleError, RuleSet, SkippedRule, load_rules
+from .lint import Finding, lint_instructions
+from .match import Match, Trace, evaluate_file, match_instructions
+from .instructions import InstructionError, InstructionSet, SkippedInstruction, load_instructions
 
-DEFAULT_RULES = ".rules"
+DEFAULT_INSTRUCTIONS = ".instructions"
 MAX_HITS = 5
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -25,12 +25,12 @@ CONDITIONS = ("paths", "exclude", "patterns", "unless")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    rules = argparse.ArgumentParser(add_help=False)
-    rules.add_argument(
-        "--rules",
+    instructions = argparse.ArgumentParser(add_help=False)
+    instructions.add_argument(
+        "--instructions",
         action="append",
         metavar="DIR",
-        help="rules directory, may repeat (default: %s)" % DEFAULT_RULES,
+        help="instructions directory, may repeat (default: %s)" % DEFAULT_INSTRUCTIONS,
     )
     diff = argparse.ArgumentParser(add_help=False)
     diff.add_argument("--diff", metavar="FILE", help="unified diff to read (default: stdin)")
@@ -39,24 +39,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="trigger-based-context-injection",
-        description="Which written rules apply to this diff, and why.",
+        description="Which written instructions apply to this diff, and why.",
     )
     commands = parser.add_subparsers(dest="command", metavar="command")
     commands.required = True
 
     check = commands.add_parser(
-        "check", parents=[rules, diff, output], help="match rules against a diff and lint them"
+        "check",
+        parents=[instructions, diff, output],
+        help="match instructions against a diff and lint them",
     )
-    check.add_argument("--body", action="store_true", help="include rule text in the output")
+    check.add_argument("--body", action="store_true", help="include instruction text in the output")
     check.set_defaults(run=cmd_check)
 
-    lint = commands.add_parser("lint", parents=[rules, output], help="reject weak triggers")
+    lint = commands.add_parser("lint", parents=[instructions, output], help="reject weak triggers")
     lint.set_defaults(run=cmd_lint)
 
     explain = commands.add_parser(
-        "explain", parents=[rules, diff], help="show why one rule did or did not apply"
+        "explain", parents=[instructions, diff], help="show why one instruction did or did not apply"
     )
-    explain.add_argument("rule_id", metavar="RULE_ID")
+    explain.add_argument("instruction_id", metavar="INSTRUCTION_ID")
     explain.set_defaults(run=cmd_explain)
     return parser
 
@@ -77,16 +79,16 @@ def read_diff(path: Optional[str]) -> str:
 def to_report(
     matches: Sequence[Match],
     findings: Sequence[Finding],
-    skipped: Sequence[SkippedRule],
+    skipped: Sequence[SkippedInstruction],
     include_body: bool = False,
 ) -> Dict[str, Any]:
     """The versioned JSON structure from the spec."""
     matched: List[Dict[str, Any]] = []
-    for match in sorted(matches, key=lambda item: item.rule.id):
+    for match in sorted(matches, key=lambda item: item.instruction.id):
         entry: Dict[str, Any] = {
-            "id": match.rule.id,
-            "file": match.rule.file,
-            "description": match.rule.description,
+            "id": match.instruction.id,
+            "file": match.instruction.file,
+            "description": match.instruction.description,
             "why": [
                 {
                     "path": hit.path,
@@ -101,7 +103,7 @@ def to_report(
             "total": len(match.hits),
         }
         if include_body:
-            entry["body"] = match.rule.body
+            entry["body"] = match.instruction.body
         matched.append(entry)
     return {
         "version": 1,
@@ -114,7 +116,7 @@ def to_report(
 
 
 def _clean(value: str) -> str:
-    """Escape control characters, so diff or rule text cannot drive the terminal."""
+    """Escape control characters, so diff or instruction text cannot drive the terminal."""
     return "".join(
         char if char == "\t" or char.isprintable() else repr(char)[1:-1] for char in value
     )
@@ -145,23 +147,23 @@ def _finding_line(finding: Dict[str, Any]) -> str:
 
 def render_text(report: Dict[str, Any]) -> str:
     out: List[str] = []
-    for rule in report["matched"]:
-        title = rule["id"]
-        if rule["description"]:
-            title += ": " + rule["description"]
+    for instruction in report["matched"]:
+        title = instruction["id"]
+        if instruction["description"]:
+            title += ": " + instruction["description"]
         out.append(_clean(title))
-        if not rule["why"]:
+        if not instruction["why"]:
             out.append("  always applies")
-        out.extend(_hit_line(hit) for hit in rule["why"])
-        more = rule["total"] - len(rule["why"])
+        out.extend(_hit_line(hit) for hit in instruction["why"])
+        more = instruction["total"] - len(instruction["why"])
         if more > 0:
             out.append("  ... and %d more" % more)
-        if rule.get("body", "").strip():
+        if instruction.get("body", "").strip():
             out.append("")
-            out.extend("    " + _clean(line) for line in rule["body"].strip().splitlines())
+            out.extend("    " + _clean(line) for line in instruction["body"].strip().splitlines())
         out.append("")
     if not report["matched"]:
-        out.extend(["No rules matched.", ""])
+        out.extend(["No instructions matched.", ""])
     if report["findings"]:
         out.append("Findings:")
         out.extend(_finding_line(finding) for finding in report["findings"])
@@ -173,8 +175,8 @@ def render_text(report: Dict[str, Any]) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def render_explain(rule_id: str, traces: Sequence[Trace]) -> str:
-    out = [_clean("Rule %s" % rule_id)]
+def render_explain(instruction_id: str, traces: Sequence[Trace]) -> str:
+    out = [_clean("Instruction %s" % instruction_id)]
     if not traces:
         out.append("The diff is empty, so nothing can match.")
     for trace in traces:
@@ -196,8 +198,9 @@ def render_explain(rule_id: str, traces: Sequence[Trace]) -> str:
     return "\n".join(out) + "\n"
 
 
-def _load(args: argparse.Namespace) -> RuleSet:
-    return load_rules([Path(directory) for directory in args.rules or [DEFAULT_RULES]])
+def _load(args: argparse.Namespace) -> InstructionSet:
+    directories = args.instructions or [DEFAULT_INSTRUCTIONS]
+    return load_instructions([Path(directory) for directory in directories])
 
 
 def _emit(report: Dict[str, Any], output_format: str) -> int:
@@ -209,50 +212,55 @@ def _emit(report: Dict[str, Any], output_format: str) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    ruleset = _load(args)
+    instruction_set = _load(args)
     changes = parse_diff(read_diff(args.diff))
     report = to_report(
-        match_rules(ruleset.rules, changes),
-        lint_rules(ruleset),
-        ruleset.skipped,
+        match_instructions(instruction_set.instructions, changes),
+        lint_instructions(instruction_set),
+        instruction_set.skipped,
         include_body=args.body,
     )
     return _emit(report, args.format)
 
 
 def cmd_lint(args: argparse.Namespace) -> int:
-    ruleset = _load(args)
-    report = to_report((), lint_rules(ruleset), ruleset.skipped)
+    instruction_set = _load(args)
+    report = to_report((), lint_instructions(instruction_set), instruction_set.skipped)
     if args.format == "json":
         return _emit(report, args.format)
     findings = report["findings"]
     lines = [_finding_line(finding).strip() for finding in findings]
-    lines.extend(_clean("skipped  %s: %s" % (s.id, s.reason)) for s in ruleset.skipped)
+    lines.extend(_clean("skipped  %s: %s" % (s.id, s.reason)) for s in instruction_set.skipped)
     lines.append(
-        "%d rules checked, %d findings" % (len(ruleset.rules) + len(ruleset.broken), len(findings))
+        "%d instructions checked, %d findings"
+        % (len(instruction_set.instructions) + len(instruction_set.broken), len(findings))
     )
     sys.stdout.write("\n".join(lines) + "\n")
     return EXIT_FINDINGS if findings else EXIT_OK
 
 
 def cmd_explain(args: argparse.Namespace) -> int:
-    ruleset = _load(args)
-    rule_id = args.rule_id
-    findings = [f for f in to_report((), lint_rules(ruleset), ())["findings"] if f["id"] == rule_id]
-    rule = next((r for r in ruleset.rules if r.id == rule_id), None)
-    if rule is None:
-        for skipped in ruleset.skipped:
-            if skipped.id == rule_id:
-                raise RuleError("rule %s was skipped: %s" % (rule_id, skipped.reason))
-        if not any(broken.id == rule_id for broken in ruleset.broken):
-            known = [r.id for r in ruleset.rules] + [b.id for b in ruleset.broken]
-            close = difflib.get_close_matches(rule_id, known, n=1)
+    instruction_set = _load(args)
+    instruction_id = args.instruction_id
+    report = to_report((), lint_instructions(instruction_set), ())
+    findings = [f for f in report["findings"] if f["id"] == instruction_id]
+    instruction = next((r for r in instruction_set.instructions if r.id == instruction_id), None)
+    if instruction is None:
+        for skipped in instruction_set.skipped:
+            if skipped.id == instruction_id:
+                raise InstructionError(
+                    "instruction %s was skipped: %s" % (instruction_id, skipped.reason)
+                )
+        if not any(broken.id == instruction_id for broken in instruction_set.broken):
+            known = [r.id for r in instruction_set.instructions]
+            known += [b.id for b in instruction_set.broken]
+            close = difflib.get_close_matches(instruction_id, known, n=1)
             hint = ", did you mean %s?" % close[0] if close else ""
-            raise RuleError("unknown rule %s%s" % (rule_id, hint))
+            raise InstructionError("unknown instruction %s%s" % (instruction_id, hint))
     else:
         changes = parse_diff(read_diff(args.diff))
-        traces = [evaluate_file(rule, change) for change in changes]
-        sys.stdout.write(render_explain(rule_id, traces))
+        traces = [evaluate_file(instruction, change) for change in changes]
+        sys.stdout.write(render_explain(instruction_id, traces))
     if findings:
         sys.stdout.write("\nFindings:\n" + "\n".join(map(_finding_line, findings)) + "\n")
     return EXIT_FINDINGS if findings else EXIT_OK
@@ -269,6 +277,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         reconfigure(errors="backslashreplace")
     try:
         return args.run(args)
-    except (RuleError, DiffError, OSError, UnicodeError) as error:
+    except (InstructionError, DiffError, OSError, UnicodeError) as error:
         sys.stderr.write("trigger-based-context-injection: %s\n" % _clean(str(error)))
         return EXIT_USAGE

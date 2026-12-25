@@ -1,4 +1,4 @@
-"""Rule files: frontmatter, imports of path-only formats, globs and examples."""
+"""Instruction files: frontmatter, imports of path-only formats, globs and examples."""
 
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ _MAX_GLOB_LENGTH = 500
 _PATH_KEYS = ("paths", "globs", "applyTo")
 
 
-class RuleError(ValueError):
-    """A rule file, glob, regex or example is invalid."""
+class InstructionError(ValueError):
+    """An instruction file, glob, regex or example is invalid."""
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ def _match_segments(pattern: Sequence[str], names: Sequence[str]) -> bool:
 
 @dataclass(frozen=True)
 class Glob:
-    source: str  # as written in the rule file
+    source: str  # as written in the instruction file
     alternatives: Tuple[Tuple[str, ...], ...]  # segments, braces expanded
 
     def matches(self, path: str) -> bool:
@@ -88,7 +88,7 @@ class Glob:
 
 
 @dataclass(frozen=True)
-class Rule:
+class Instruction:
     id: str
     file: str
     format: str  # one of FORMATS
@@ -106,24 +106,24 @@ class Rule:
 
 
 @dataclass(frozen=True)
-class BrokenRule:
+class BrokenInstruction:
     id: str
     file: str
     error: str
 
 
 @dataclass(frozen=True)
-class SkippedRule:
+class SkippedInstruction:
     id: str
     file: str
     reason: str
 
 
 @dataclass(frozen=True)
-class RuleSet:
-    rules: Tuple[Rule, ...]  # sorted by id
-    broken: Tuple[BrokenRule, ...] = ()
-    skipped: Tuple[SkippedRule, ...] = ()
+class InstructionSet:
+    instructions: Tuple[Instruction, ...]  # sorted by id
+    broken: Tuple[BrokenInstruction, ...] = ()
+    skipped: Tuple[SkippedInstruction, ...] = ()
 
 
 def split_frontmatter(text: str) -> Tuple[str, str]:
@@ -134,11 +134,11 @@ def split_frontmatter(text: str) -> Tuple[str, str]:
     for index in range(1, len(lines)):
         if lines[index].rstrip() == "---":
             return "\n".join(lines[1:index]), "\n".join(lines[index + 1 :])
-    raise RuleError("frontmatter is not closed with ---")
+    raise InstructionError("frontmatter is not closed with ---")
 
 
 def parse_frontmatter(source: str) -> Dict[str, Value]:
-    """Parse the strict YAML subset. Raises RuleError."""
+    """Parse the strict YAML subset. Raises InstructionError."""
     result: Dict[str, Value] = {}
     lines = source.split("\n")
     index = 0
@@ -149,13 +149,13 @@ def parse_frontmatter(source: str) -> Dict[str, Value]:
             continue
         found = _KEY_LINE.match(line)
         if not found:
-            raise RuleError("cannot read frontmatter line: %r" % line)
+            raise InstructionError("cannot read frontmatter line: %r" % line)
         key, raw = found.group(1), (found.group(2) or "").strip()
         if key not in _KEYS:
             closest = difflib.get_close_matches(key, _KEYS, n=1, cutoff=0.0)[0]
-            raise RuleError("unknown key %r, did you mean %r?" % (key, closest))
+            raise InstructionError("unknown key %r, did you mean %r?" % (key, closest))
         if key in result:
-            raise RuleError("duplicate key %r" % key)
+            raise InstructionError("duplicate key %r" % key)
         if raw.startswith("["):
             result[key] = _inline_list(raw)
         elif raw:
@@ -173,12 +173,12 @@ def parse_frontmatter(source: str) -> Dict[str, Value]:
                 if not item:
                     break
                 if indent is not None and item.group(1) != indent:
-                    raise RuleError("uneven list indentation under %r" % key)
+                    raise InstructionError("uneven list indentation under %r" % key)
                 indent = item.group(1)
                 items.append(_scalar((item.group(2) or "").strip()))
                 index += 1
             if not items:
-                raise RuleError("key %r has no value" % key)
+                raise InstructionError("key %r has no value" % key)
             result[key] = items
     return result
 
@@ -190,24 +190,24 @@ def _is_blank(line: str) -> bool:
 
 def _scalar(raw: str) -> str:
     if not raw:
-        raise RuleError("empty value")
+        raise InstructionError("empty value")
     if raw[0] in "'\"":
         if not _QUOTED.fullmatch(raw):
-            raise RuleError("badly quoted value: %s" % raw)
+            raise InstructionError("badly quoted value: %s" % raw)
         if raw[0] == "'":
             return raw[1:-1].replace("''", "'")
         try:
             return str(json.loads(raw))
         except ValueError:
-            raise RuleError("bad escape in double-quoted value: %s" % raw) from None
+            raise InstructionError("bad escape in double-quoted value: %s" % raw) from None
     if raw[0] in "[]{}&*!|>%@`," or " #" in raw:
-        raise RuleError("quote this value: %s" % raw)
+        raise InstructionError("quote this value: %s" % raw)
     return raw
 
 
 def _inline_list(raw: str) -> List[str]:
     if not raw.endswith("]"):
-        raise RuleError("inline list is not closed: %s" % raw)
+        raise InstructionError("inline list is not closed: %s" % raw)
     inner = raw[1:-1].strip()
     items: List[str] = []
     position = 0
@@ -223,7 +223,7 @@ def _inline_list(raw: str) -> List[str]:
         if not rest:
             break
         if not rest.startswith(","):
-            raise RuleError("expected a comma in list: %s" % raw)
+            raise InstructionError("expected a comma in list: %s" % raw)
         position = len(inner) - len(rest[1:].lstrip())
     return items
 
@@ -321,16 +321,16 @@ def _split_commas(text: str) -> List[str]:
 
 
 def compile_glob(source: str) -> Glob:
-    """Compile a root-anchored glob. Raises RuleError."""
+    """Compile a root-anchored glob. Raises InstructionError."""
     if len(source) > _MAX_GLOB_LENGTH:
-        raise RuleError("glob is longer than %d characters" % _MAX_GLOB_LENGTH)
+        raise InstructionError("glob is longer than %d characters" % _MAX_GLOB_LENGTH)
     if source.count("{") > _MAX_BRACES:
-        raise RuleError("more than %d braces in glob %r" % (_MAX_BRACES, source))
+        raise InstructionError("more than %d braces in glob %r" % (_MAX_BRACES, source))
     pattern = source
     while pattern.startswith(("/", "./")):
         pattern = pattern[pattern.index("/") + 1 :]
     if not pattern or pattern.endswith("/"):
-        raise RuleError("glob %r matches no file" % source)
+        raise InstructionError("glob %r matches no file" % source)
     return Glob(source, tuple(_segments(one) for one in _expand_braces(pattern, source)))
 
 
@@ -346,7 +346,7 @@ def _expand_braces(pattern: str, source: str) -> List[str]:
     opening = pattern.find("{")
     if opening < 0:
         if "}" in pattern:
-            raise RuleError("unbalanced brace in glob %r" % source)
+            raise InstructionError("unbalanced brace in glob %r" % source)
         return [pattern]
     depth = 0
     commas = [opening]
@@ -361,23 +361,23 @@ def _expand_braces(pattern: str, source: str) -> List[str]:
         elif char == "," and depth == 1:
             commas.append(index)
     if depth or "}" in pattern[:opening]:
-        raise RuleError("unbalanced brace in glob %r" % source)
+        raise InstructionError("unbalanced brace in glob %r" % source)
     head, tail = pattern[:opening], pattern[index + 1 :]
     bounds = commas + [index]
     expanded: List[str] = []
     for start, end in zip(bounds, bounds[1:]):
         expanded += _expand_braces(head + pattern[start + 1 : end] + tail, source)
         if len(expanded) > _MAX_BRACE_ALTERNATIVES:
-            raise RuleError("too many brace alternatives in glob %r" % source)
+            raise InstructionError("too many brace alternatives in glob %r" % source)
     return expanded
 
 
 def parse_example(raw: str) -> Example:
-    """Parse "path", "path: line" or "path: -line". Raises RuleError."""
+    """Parse "path", "path: line" or "path: -line". Raises InstructionError."""
     path, colon, rest = raw.partition(":")
     path = path.strip()
     if not path:
-        raise RuleError("example has no path: %r" % raw)
+        raise InstructionError("example has no path: %r" % raw)
     if not colon:
         return Example(raw, path, None, None)
     if rest.startswith(" "):
@@ -400,53 +400,57 @@ def detect_format(path: Path) -> str:
     return "native"
 
 
-def parse_rule(text: str, rule_id: str, file: str, format: str = "native") -> Union[Rule, SkippedRule]:
-    """Build one rule from file contents. Raises RuleError."""
+def parse_instruction(
+    text: str, instruction_id: str, file: str, format: str = "native"
+) -> Union[Instruction, SkippedInstruction]:
+    """Build one instruction from file contents. Raises InstructionError."""
     if format not in FORMATS:
-        raise RuleError("unknown rule format %r" % format)
-    front, rule_body = split_frontmatter(text)
-    rule_body = rule_body.lstrip("\n")
+        raise InstructionError("unknown instruction format %r" % format)
+    front, instruction_body = split_frontmatter(text)
+    instruction_body = instruction_body.lstrip("\n")
     if format != "native":
-        return _foreign_rule(parse_foreign_frontmatter(front), rule_body, rule_id, file, format)
+        return _foreign_instruction(
+            parse_foreign_frontmatter(front), instruction_body, instruction_id, file, format
+        )
 
     data = parse_frontmatter(front)
     lists: Dict[str, List[str]] = {}
     for key in _LIST_KEYS:
         value = data.get(key, [])
         if not isinstance(value, list):
-            raise RuleError("%r must be a list" % key)
+            raise InstructionError("%r must be a list" % key)
         lists[key] = value
     description = data.get("description", "")
     if not isinstance(description, str):
-        raise RuleError("'description' must be a string")
+        raise InstructionError("'description' must be a string")
     always = data.get("always", False)
     if not isinstance(always, bool):
-        raise RuleError("'always' must be true or false")
+        raise InstructionError("'always' must be true or false")
 
     if always:
         clashes = [key for key in _TRIGGER_KEYS if key in data]
         if clashes:
-            raise RuleError("'always' cannot be combined with %s" % ", ".join(clashes))
+            raise InstructionError("'always' cannot be combined with %s" % ", ".join(clashes))
     elif not (lists["paths"] or lists["added"] or lists["removed"]):
-        raise RuleError("no trigger: add paths, added or removed, or set always: true")
+        raise InstructionError("no trigger: add paths, added or removed, or set always: true")
     if lists["unless"] and not (lists["added"] or lists["removed"]):
-        raise RuleError("'unless' needs 'added' or 'removed'")
+        raise InstructionError("'unless' needs 'added' or 'removed'")
 
     allow = []
     for entry in lists["allow"]:
         code, _, reason = (part.strip() for part in entry.partition(":"))
         if code not in _ALLOWABLE or not reason:
-            raise RuleError(
+            raise InstructionError(
                 "allow entries are 'code: reason' with code %s: %r" % (", ".join(_ALLOWABLE), entry)
             )
         allow.append((code, reason))
 
-    return Rule(
-        id=rule_id,
+    return Instruction(
+        id=instruction_id,
         file=file,
         format=format,
         description=description,
-        body=rule_body,
+        body=instruction_body,
         paths=tuple(compile_glob(one) for one in lists["paths"]),
         exclude=tuple(compile_glob(one) for one in lists["exclude"]),
         added=_compile_patterns(lists["added"]),
@@ -465,13 +469,13 @@ def _compile_patterns(sources: Sequence[str]) -> Tuple[Pattern[str], ...]:
         try:
             compiled.append(re.compile(source))
         except (re.error, ValueError, OverflowError, RecursionError) as error:
-            raise RuleError("bad regex %r: %s" % (source, error)) from None
+            raise InstructionError("bad regex %r: %s" % (source, error)) from None
     return tuple(compiled)
 
 
-def _foreign_rule(
-    data: Dict[str, Value], body: str, rule_id: str, file: str, format: str
-) -> Union[Rule, SkippedRule]:
+def _foreign_instruction(
+    data: Dict[str, Value], body: str, instruction_id: str, file: str, format: str
+) -> Union[Instruction, SkippedInstruction]:
     key = {"claude": "paths", "cursor": "globs", "copilot": "applyTo"}[format]
     value = data.get(key, "")
     if isinstance(value, list):
@@ -486,7 +490,7 @@ def _foreign_rule(
     else:
         always = sources == ["**"]
     if not always and not sources:
-        return SkippedRule(rule_id, file, "no %s, so there is no path to match" % key)
+        return SkippedInstruction(instruction_id, file, "no %s, so there is no path to match" % key)
 
     globs = []
     for source in [] if always else sources:
@@ -496,8 +500,8 @@ def _foreign_rule(
         else:
             globs.append(compile_glob(source))
     description = data.get("description", "")
-    return Rule(
-        id=rule_id,
+    return Instruction(
+        id=instruction_id,
         file=file,
         format=format,
         description=description if isinstance(description, str) else "",
@@ -507,7 +511,7 @@ def _foreign_rule(
     )
 
 
-_OUTSIDE = "link points outside the rules directory; pass its target with --rules"
+_OUTSIDE = "link points outside the instructions directory; pass its target with --instructions"
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -519,7 +523,7 @@ def _inside(path: Path, root: Path) -> bool:
 
 
 def _linked_part(directory: Path) -> Optional[Path]:
-    """The first symlink in a rules directory as named, if any.
+    """The first symlink in an instructions directory as named, if any.
 
     Every part of a path below the working directory is checked, so that a link
     committed to a repository is not followed. Above it only the last part is,
@@ -539,74 +543,78 @@ def _linked_part(directory: Path) -> Optional[Path]:
 
 
 def _cannot_list(error: OSError) -> None:
-    # os.walk skips unreadable folders by default, which would drop their rules.
-    raise RuleError("cannot read %s: %s" % (error.filename, error.strerror))
+    # os.walk skips unreadable folders by default, which would drop their instructions.
+    raise InstructionError("cannot read %s: %s" % (error.filename, error.strerror))
 
 
-def load_rules(directories: Sequence[Path]) -> RuleSet:
-    """Load every rule under the directories.
+def load_instructions(directories: Sequence[Path]) -> InstructionSet:
+    """Load every instruction under the directories.
 
-    Raises RuleError for a missing, linked or unreadable directory, no rule files
+    Raises InstructionError for a missing, linked or unreadable directory, no instruction files
     or a duplicate id.
     """
-    rules: List[Rule] = []
-    broken: List[BrokenRule] = []
-    skipped: List[SkippedRule] = []
+    instructions: List[Instruction] = []
+    broken: List[BrokenInstruction] = []
+    skipped: List[SkippedInstruction] = []
     seen: Dict[str, str] = {}
     for directory in map(Path, directories):
         link = _linked_part(directory)
         if link is not None:
-            raise RuleError(
-                "rules directory %s goes through a symlink (%s); pass the real folder with --rules"
+            raise InstructionError(
+                "instructions directory %s goes through a symlink (%s); "
+                "pass the real folder with --instructions"
                 % (directory, link)
             )
         if not directory.is_dir():
-            raise RuleError("rules directory not found: %s" % directory)
+            raise InstructionError("instructions directory not found: %s" % directory)
         root = directory.resolve()
         found = []
-        refused: List[BrokenRule] = []
+        refused: List[BrokenInstruction] = []
         for folder, subfolders, names in os.walk(directory, onerror=_cannot_list):
             # Links are not walked: an inside target is already loaded by its own
             # path, and an outside one could expose any readable file.
             for name in subfolders:
                 link = Path(folder) / name
                 if link.is_symlink() and not _inside(link, root):
-                    rule_id = link.relative_to(directory).as_posix() + "/"
-                    refused.append(BrokenRule(rule_id, link.as_posix(), _OUTSIDE))
+                    instruction_id = link.relative_to(directory).as_posix() + "/"
+                    refused.append(BrokenInstruction(instruction_id, link.as_posix(), _OUTSIDE))
             found += [Path(folder) / name for name in names if name.endswith((".md", ".mdc"))]
         found.sort()
         if not found and not refused:
-            raise RuleError("no rule files in %s" % directory)
-        broken += sorted(refused, key=lambda rule: rule.id)
+            raise InstructionError("no instruction files in %s" % directory)
+        broken += sorted(refused, key=lambda instruction: instruction.id)
         for path in found:
-            rule_id = path.relative_to(directory).with_suffix("").as_posix()
+            instruction_id = path.relative_to(directory).with_suffix("").as_posix()
             file = path.as_posix()
-            if rule_id in seen:
-                raise RuleError("duplicate rule id %r: %s and %s" % (rule_id, seen[rule_id], file))
-            seen[rule_id] = file
+            if instruction_id in seen:
+                raise InstructionError(
+                    "duplicate instruction id %r: %s and %s"
+                    % (instruction_id, seen[instruction_id], file)
+                )
+            seen[instruction_id] = file
             if not _inside(path, root):
-                broken.append(BrokenRule(rule_id, file, _OUTSIDE))
+                broken.append(BrokenInstruction(instruction_id, file, _OUTSIDE))
                 continue
             # A FIFO or device would block or never end.
             if not path.is_file():
-                broken.append(BrokenRule(rule_id, file, "not a regular file"))
+                broken.append(BrokenInstruction(instruction_id, file, "not a regular file"))
                 continue
             try:
                 text = path.read_text(encoding="utf-8")
-                parsed = parse_rule(text, rule_id, file, detect_format(path))
+                parsed = parse_instruction(text, instruction_id, file, detect_format(path))
             except OSError as error:
-                raise RuleError("cannot read %s: %s" % (file, error)) from None
+                raise InstructionError("cannot read %s: %s" % (file, error)) from None
             except UnicodeDecodeError:
-                broken.append(BrokenRule(rule_id, file, "not valid UTF-8"))
-            except RuleError as error:
-                broken.append(BrokenRule(rule_id, file, str(error)))
+                broken.append(BrokenInstruction(instruction_id, file, "not valid UTF-8"))
+            except InstructionError as error:
+                broken.append(BrokenInstruction(instruction_id, file, str(error)))
             else:
-                if isinstance(parsed, SkippedRule):
+                if isinstance(parsed, SkippedInstruction):
                     skipped.append(parsed)
                 else:
-                    rules.append(parsed)
-    return RuleSet(
-        tuple(sorted(rules, key=lambda rule: rule.id)),
-        tuple(sorted(broken, key=lambda rule: rule.id)),
-        tuple(sorted(skipped, key=lambda rule: rule.id)),
+                    instructions.append(parsed)
+    return InstructionSet(
+        tuple(sorted(instructions, key=lambda instruction: instruction.id)),
+        tuple(sorted(broken, key=lambda instruction: instruction.id)),
+        tuple(sorted(skipped, key=lambda instruction: instruction.id)),
     )

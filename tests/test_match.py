@@ -5,17 +5,17 @@ from unittest import mock
 
 from trigger_based_context_injection import match
 from trigger_based_context_injection.diff import FileChange, Line
-from trigger_based_context_injection.rules import Example, Rule, compile_glob
+from trigger_based_context_injection.instructions import Example, Instruction, compile_glob
 
 PY = compile_glob("src/**/*.py")
 VENDOR = compile_glob("src/vendor/**")
 
 
-def rule(rule_id="r", **keys):
+def instruction(instruction_id="r", **keys):
     for key in ("added", "removed", "unless"):
         if key in keys:
             keys[key] = tuple(re.compile(p) for p in keys[key])
-    return Rule(rule_id, rule_id + ".md", "native", **keys)
+    return Instruction(instruction_id, instruction_id + ".md", "native", **keys)
 
 
 def change(path, *lines, old=None):
@@ -24,8 +24,8 @@ def change(path, *lines, old=None):
 
 class Matching(unittest.TestCase):
     def test_added_line_hit_is_explained(self):
-        found = match.match_rule(
-            rule(paths=(PY,), added=("eval",)),
+        found = match.match_instruction(
+            instruction(paths=(PY,), added=("eval",)),
             [change("src/a.py", ("added", 3, "eval(x)"), ("removed", 2, "eval(y)"))],
         )
         self.assertEqual(
@@ -35,10 +35,10 @@ class Matching(unittest.TestCase):
 
     def test_conditions_do_not_combine_across_files(self):
         changes = [change("src/a.py"), change("doc.txt", ("added", 1, "eval"))]
-        self.assertIsNone(match.match_rule(rule(paths=(PY,), added=("eval",)), changes))
+        self.assertIsNone(match.match_instruction(instruction(paths=(PY,), added=("eval",)), changes))
 
     def test_failure_reasons(self):
-        r = rule(paths=(PY,), exclude=(VENDOR,), added=("eval",), unless=("# ok",))
+        r = instruction(paths=(PY,), exclude=(VENDOR,), added=("eval",), unless=("# ok",))
         for wanted, item in [
             ("paths", change("a.txt")),
             ("exclude", change("src/vendor/a.py")),
@@ -48,23 +48,23 @@ class Matching(unittest.TestCase):
             self.assertEqual(match.evaluate_file(r, item).failed, wanted)
 
     def test_rename_qualifies_by_either_path(self):
-        r = rule(paths=(PY,), exclude=(VENDOR,))
+        r = instruction(paths=(PY,), exclude=(VENDOR,))
         for old, new, hit in [
             ("src/a.py", "a.txt", "src/a.py"),
             ("src/vendor/a.py", "src/a.py", "src/a.py"),
         ]:
-            self.assertEqual(match.match_rule(r, [change(new, old=old)]).hits[0].path, hit)
+            self.assertEqual(match.match_instruction(r, [change(new, old=old)]).hits[0].path, hit)
 
     def test_always_needs_a_non_empty_diff(self):
-        self.assertIsNone(match.match_rule(rule(always=True), []))
-        self.assertEqual(match.match_rule(rule(always=True), [change("a")]).hits, ())
+        self.assertIsNone(match.match_instruction(instruction(always=True), []))
+        self.assertEqual(match.match_instruction(instruction(always=True), [change("a")]).hits, ())
 
     def test_sorted_by_id_and_hit(self):
-        found = match.match_rules(
-            [rule("b", added=("x",)), rule("a", added=("x",))],
+        found = match.match_instructions(
+            [instruction("b", added=("x",)), instruction("a", added=("x",))],
             [change("z", ("added", 1, "x")), change("a", ("added", 9, "x"), ("added", 2, "x"))],
         )
-        self.assertEqual([m.rule.id for m in found], ["a", "b"])
+        self.assertEqual([m.instruction.id for m in found], ["a", "b"])
         self.assertEqual([(h.path, h.line) for h in found[0].hits], [("a", 2), ("a", 9), ("z", 1)])
 
     def test_example_change(self):
@@ -78,7 +78,7 @@ class Backtracking(unittest.TestCase):
     LINE = "a" * 40 + "!"
 
     def run_bad(self):
-        return match.match_rule(rule(added=(self.BAD,)), [change("a", ("added", 1, self.LINE))])
+        return match.match_instruction(instruction(added=(self.BAD,)), [change("a", ("added", 1, self.LINE))])
 
     @unittest.skipUnless(hasattr(match.signal, "setitimer"), "needs setitimer")
     def test_runaway_search_is_stopped(self):

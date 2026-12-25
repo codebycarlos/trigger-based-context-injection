@@ -4,7 +4,7 @@ Python's ``re`` has no timeout, so one bad pattern can backtrack for hours. Ever
 search here runs under a CPU-time watchdog where the platform has one (Unix, main
 thread). Elsewhere, patterns with a risky shape are refused before they run; that
 check is a heuristic and misses some slow patterns. Either way the result is a
-MatchError, never a rule that silently stops matching.
+MatchError, never an instruction that silently stops matching.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from functools import lru_cache
 from typing import Any, Iterator, Optional, Pattern, Sequence, Tuple
 
 from .diff import FileChange, Line
-from .rules import Example, Glob, Rule, RuleError
+from .instructions import Example, Glob, Instruction, InstructionError
 
 try:  # Python 3.11+
     from re import _parser as sre_parse  # type: ignore[attr-defined]
@@ -29,14 +29,14 @@ except ImportError:
 SEARCH_BUDGET = 1.0
 
 
-class MatchError(RuleError):
+class MatchError(InstructionError):
     """A pattern could not be run safely."""
 
 
 @dataclass(frozen=True)
 class Hit:
     path: str
-    glob: Optional[str]  # None when the rule has no paths
+    glob: Optional[str]  # None when the instruction has no paths
     side: Optional[str] = None
     line: Optional[int] = None
     pattern: Optional[str] = None
@@ -45,7 +45,7 @@ class Hit:
 
 @dataclass(frozen=True)
 class Trace:
-    """How one rule fared against one file."""
+    """How one instruction fared against one file."""
 
     path: str
     hits: Tuple[Hit, ...]
@@ -58,7 +58,7 @@ class Trace:
 
 @dataclass(frozen=True)
 class Match:
-    rule: Rule
+    instruction: Instruction
     hits: Tuple[Hit, ...]  # every hit, sorted by path, line, side; cli caps them
 
 
@@ -157,42 +157,42 @@ def _matching_glob(globs: Sequence[Glob], path: str) -> Optional[Glob]:
     return next((glob for glob in globs if glob.matches(path)), None)
 
 
-def _line_pattern(rule: Rule, line: Line, dog: _Watchdog) -> Tuple[Optional[str], bool]:
+def _line_pattern(instruction: Instruction, line: Line, dog: _Watchdog) -> Tuple[Optional[str], bool]:
     """Return (first pattern that hits the line, whether `unless` cancelled it)."""
-    patterns = rule.added if line.side == "added" else rule.removed
+    patterns = instruction.added if line.side == "added" else instruction.removed
     for pattern in patterns:
         if dog.search(pattern, line.text):
-            if any(dog.search(unless, line.text) for unless in rule.unless):
+            if any(dog.search(unless, line.text) for unless in instruction.unless):
                 return None, True
             return pattern.pattern, False
     return None, False
 
 
-def _evaluate(rule: Rule, change: FileChange, dog: _Watchdog) -> Trace:
+def _evaluate(instruction: Instruction, change: FileChange, dog: _Watchdog) -> Trace:
     name = change.paths[0]
-    if rule.always:
+    if instruction.always:
         return Trace(name, (), None)
 
     # A rename or copy has two paths; one of them must pass both tests by itself.
     included = False
     for path in change.paths:
-        glob = _matching_glob(rule.paths, path)
-        if rule.paths and glob is None:
+        glob = _matching_glob(instruction.paths, path)
+        if instruction.paths and glob is None:
             continue
         included = True
-        if _matching_glob(rule.exclude, path) is None:
+        if _matching_glob(instruction.exclude, path) is None:
             break
     else:
         return Trace(name, (), "exclude" if included else "paths")
 
     source = glob.source if glob else None
-    if not rule.added and not rule.removed:
+    if not instruction.added and not instruction.removed:
         return Trace(name, (Hit(path, source),), None)
 
     hits = []
     cancelled = False
     for line in change.lines:
-        pattern, was_cancelled = _line_pattern(rule, line, dog)
+        pattern, was_cancelled = _line_pattern(instruction, line, dog)
         cancelled = cancelled or was_cancelled
         if pattern is not None:
             hits.append(Hit(path, source, line.side, line.number, pattern, line.text))
@@ -205,25 +205,28 @@ def _hit_order(hit: Hit) -> Tuple[str, int, str]:
     return hit.path, hit.line or 0, hit.side or ""
 
 
-def evaluate_file(rule: Rule, change: FileChange) -> Trace:
+def evaluate_file(instruction: Instruction, change: FileChange) -> Trace:
     with _watchdog() as dog:
-        return _evaluate(rule, change, dog)
+        return _evaluate(instruction, change, dog)
 
 
-def match_rule(rule: Rule, changes: Sequence[FileChange]) -> Optional[Match]:
-    """Return None if the rule does not apply. `always` applies to any non-empty diff."""
+def match_instruction(instruction: Instruction, changes: Sequence[FileChange]) -> Optional[Match]:
+    """Return None if the instruction does not apply. `always` applies to any non-empty diff."""
     with _watchdog() as dog:
-        traces = [_evaluate(rule, change, dog) for change in changes]
+        traces = [_evaluate(instruction, change, dog) for change in changes]
     applied = [trace for trace in traces if trace.applies]
     if not applied:
         return None
     hits = (hit for trace in applied for hit in trace.hits)
-    return Match(rule, tuple(sorted(hits, key=_hit_order)))
+    return Match(instruction, tuple(sorted(hits, key=_hit_order)))
 
 
-def match_rules(rules: Sequence[Rule], changes: Sequence[FileChange]) -> Tuple[Match, ...]:
-    """Matches sorted by rule id."""
-    matches = (match_rule(rule, changes) for rule in sorted(rules, key=lambda r: r.id))
+def match_instructions(
+    instructions: Sequence[Instruction], changes: Sequence[FileChange]
+) -> Tuple[Match, ...]:
+    """Matches sorted by instruction id."""
+    ordered = sorted(instructions, key=lambda r: r.id)
+    matches = (match_instruction(instruction, changes) for instruction in ordered)
     return tuple(match for match in matches if match is not None)
 
 

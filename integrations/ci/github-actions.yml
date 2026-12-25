@@ -1,9 +1,9 @@
 # Example GitHub Actions workflow, inactive where it is.
 # To use it:
-#   - copy it to .github/workflows/trigger-based-context-injection.yml beside your rules
+#   - copy it to .github/workflows/trigger-based-context-injection.yml beside your instructions
 #   - vendor the package at tools/trigger-based-context-injection/trigger_based_context_injection/
 #
-# The pull request supplies both rules and tool: advice, not a security control.
+# The pull request supplies both instructions and tool: advice, not a security control.
 name: trigger-based-context-injection
 
 on:
@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 0 # the merge base is needed for base...head
           persist-credentials: false
 
-      - name: Which rules apply to this pull request
+      - name: Which instructions apply to this pull request
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -37,7 +37,7 @@ jobs:
             > "$RUNNER_TEMP/report.txt" || status=$?
 
           cat "$RUNNER_TEMP/report.txt"
-          # Indented, so rule text is shown as is and not rendered as markdown.
+          # Indented, so instruction text is shown as is and not rendered as markdown.
           { echo "### trigger-based-context-injection"; echo; sed 's/^/    /' "$RUNNER_TEMP/report.txt"; } \
             >> "$GITHUB_STEP_SUMMARY"
 

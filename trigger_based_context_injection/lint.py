@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import List, Pattern, Sequence, Tuple
 
-from .match import _watchdog, evaluate_file, example_change, match_rule
-from .rules import Glob, Rule, RuleSet
+from .match import _watchdog, evaluate_file, example_change, match_instruction
+from .instructions import Glob, Instruction, InstructionSet
 
 CODES = ("invalid", "broad", "narrow", "untested", "failed")
 ALLOWABLE = ("broad", "narrow", "untested")
@@ -17,8 +17,8 @@ PROBE_PATHS = tuple(
     " app/models/user.rb db/schema.sql scripts/build.sh docs/guide.md config/app.yml"
     " package.json tests/test_app.py assets/logo.svg bin/run api/v1/Server.java".split()
 )
-LIST_SHARE = 0.40  # the same limit for all of a rule's patterns together
-UNLESS_SHARE = 0.50  # `unless` cancelling more than this would silence the rule
+LIST_SHARE = 0.40  # the same limit for all of an instruction's patterns together
+UNLESS_SHARE = 0.50  # `unless` cancelling more than this would silence the instruction
 OTHER_FILE_SHARE = 0.90  # the limit when `paths` only names files unlike CORPUS
 CODE_SUFFIXES = tuple(
     ".py .js .jsx .ts .tsx .go .java .rs .rb .sql .sh .html .css .json .yml .yaml .md".split()
@@ -152,8 +152,8 @@ class Finding:
     detail: str
 
 
-def _finding(rule: Rule, code: str, detail: str) -> Finding:
-    return Finding(rule.id, rule.file, code, detail)
+def _finding(instruction: Instruction, code: str, detail: str) -> Finding:
+    return Finding(instruction.id, instruction.file, code, detail)
 
 
 def _is_code(glob: Glob) -> bool:
@@ -176,15 +176,15 @@ def _shares(patterns: Sequence[Pattern[str]]) -> Tuple[List[float], float]:
     return [len(one) / len(CORPUS) for one in hits], len(union) / len(CORPUS)
 
 
-def check_broad(rule: Rule) -> Tuple[Finding, ...]:
+def check_broad(instruction: Instruction) -> Tuple[Finding, ...]:
     details = []
-    patterns = rule.added + rule.removed
-    if not patterns and rule.paths:
-        matched = sum(1 for path in PROBE_PATHS if any(g.matches(path) for g in rule.paths))
+    patterns = instruction.added + instruction.removed
+    if not patterns and instruction.paths:
+        matched = sum(1 for path in PROBE_PATHS if any(g.matches(path) for g in instruction.paths))
         if matched / len(PROBE_PATHS) > CATCH_ALL_SHARE:
-            details.append("glob %s" % ", ".join(g.source for g in rule.paths))
+            details.append("glob %s" % ", ".join(g.source for g in instruction.paths))
     elif patterns:
-        other = bool(rule.paths) and not any(map(_is_code, rule.paths))
+        other = bool(instruction.paths) and not any(map(_is_code, instruction.paths))
         limit = OTHER_FILE_SHARE if other else BROAD_SHARE
         shares, together = _shares(patterns)
         for pattern, share in zip(patterns, shares):
@@ -197,7 +197,7 @@ def check_broad(rule: Rule) -> Tuple[Finding, ...]:
             details.append(
                 "the patterns together match %.0f%% of ordinary code lines" % (together * 100)
             )
-    return tuple(_finding(rule, "broad", d) for d in details)
+    return tuple(_finding(instruction, "broad", d) for d in details)
 
 
 def _deep_paths(segments: Sequence[str]) -> List[str]:
@@ -211,16 +211,16 @@ def _deep_paths(segments: Sequence[str]) -> List[str]:
     return paths
 
 
-def _check_exclusions(rule: Rule) -> List[str]:
-    """`exclude` and `unless` entries that cancel most of what the rule is for."""
+def _check_exclusions(instruction: Instruction) -> List[str]:
+    """`exclude` and `unless` entries that cancel most of what the instruction is for."""
     details = []
-    if rule.exclude:
-        for glob in rule.paths:
+    if instruction.exclude:
+        for glob in instruction.paths:
             paths = [p for s in glob.alternatives if "**" in s for p in _deep_paths(s)]
-            if paths and all(any(x.matches(p) for x in rule.exclude) for p in paths):
+            if paths and all(any(x.matches(p) for x in instruction.exclude) for p in paths):
                 details.append("exclude cancels everything below folders in glob " + glob.source)
-    if rule.unless:
-        for pattern, share in zip(rule.unless, _shares(rule.unless)[0]):
+    if instruction.unless:
+        for pattern, share in zip(instruction.unless, _shares(instruction.unless)[0]):
             if share > UNLESS_SHARE:
                 details.append(
                     "unless pattern %s cancels %.0f%% of ordinary code lines"
@@ -229,62 +229,65 @@ def _check_exclusions(rule: Rule) -> List[str]:
     return details
 
 
-def check_narrow(rule: Rule) -> Tuple[Finding, ...]:
-    """Triggers no `match` example exercises. Imported rules cannot carry examples."""
-    if rule.format != "native":
+def check_narrow(instruction: Instruction) -> Tuple[Finding, ...]:
+    """Triggers no `match` example exercises. Imported instructions cannot carry examples."""
+    if instruction.format != "native":
         return ()
     details = []
-    changes = [example_change(e) for e in rule.match]
-    for glob in rule.paths:
-        only = replace(rule, paths=(glob,), exclude=(), added=(), removed=(), unless=())
+    changes = [example_change(e) for e in instruction.match]
+    for glob in instruction.paths:
+        only = replace(instruction, paths=(glob,), exclude=(), added=(), removed=(), unless=())
         if not any(evaluate_file(only, c).applies for c in changes):
             details.append("glob %s is satisfied by no match example" % glob.source)
-    for side, patterns in (("added", rule.added), ("removed", rule.removed)):
+    for side, patterns in (("added", instruction.added), ("removed", instruction.removed)):
         for pattern in patterns:
             with _watchdog() as dog:
-                hit = any(e.side == side and dog.search(pattern, e.text or "") for e in rule.match)
+                hit = any(e.side == side and dog.search(pattern, e.text or "") for e in instruction.match)
             if not hit:
                 details.append("%s pattern %s hits no match example" % (side, pattern.pattern))
-    details += _check_exclusions(rule)
-    return tuple(_finding(rule, "narrow", d) for d in details)
+    details += _check_exclusions(instruction)
+    return tuple(_finding(instruction, "narrow", d) for d in details)
 
 
-def check_untested(rule: Rule) -> Tuple[Finding, ...]:
-    if rule.always or rule.format != "native":
+def check_untested(instruction: Instruction) -> Tuple[Finding, ...]:
+    if instruction.always or instruction.format != "native":
         return ()
     details = []
-    if len({(e.path, e.side, e.text) for e in rule.match}) < 2:
+    if len({(e.path, e.side, e.text) for e in instruction.match}) < 2:
         details.append("fewer than two distinct match examples")
-    if not rule.skip:
+    if not instruction.skip:
         details.append("no skip example")
-    return tuple(_finding(rule, "untested", d) for d in details)
+    return tuple(_finding(instruction, "untested", d) for d in details)
 
 
-def check_examples(rule: Rule) -> Tuple[Finding, ...]:
-    """`failed` findings, using match.example_change and match.match_rule."""
+def check_examples(instruction: Instruction) -> Tuple[Finding, ...]:
+    """`failed` findings, using match.example_change and match.match_instruction."""
     details = []
     for examples, expected, problem in (
-        (rule.match, True, "match example does not apply: "),
-        (rule.skip, False, "skip example applies: "),
+        (instruction.match, True, "match example does not apply: "),
+        (instruction.skip, False, "skip example applies: "),
     ):
         for example in examples:
-            if (match_rule(rule, (example_change(example),)) is not None) != expected:
+            if (match_instruction(instruction, (example_change(example),)) is not None) != expected:
                 details.append(problem + example.raw)
-    return tuple(_finding(rule, "failed", d) for d in details)
+    return tuple(_finding(instruction, "failed", d) for d in details)
 
 
-def lint_rule(rule: Rule) -> Tuple[Finding, ...]:
-    """All findings for one rule, after applying its `allow` entries."""
-    allowed = {code for code, _ in rule.allow if code in ALLOWABLE}
+def lint_instruction(instruction: Instruction) -> Tuple[Finding, ...]:
+    """All findings for one instruction, after applying its `allow` entries."""
+    allowed = {code for code, _ in instruction.allow if code in ALLOWABLE}
     findings = (
-        check_broad(rule) + check_narrow(rule) + check_untested(rule) + check_examples(rule)
+        check_broad(instruction)
+        + check_narrow(instruction)
+        + check_untested(instruction)
+        + check_examples(instruction)
     )
     return tuple(f for f in findings if f.code not in allowed)
 
 
-def lint_rules(ruleset: RuleSet) -> Tuple[Finding, ...]:
-    """Findings for all rules, broken ones as `invalid`, sorted by id, code, detail."""
-    findings = [Finding(b.id, b.file, "invalid", b.error) for b in ruleset.broken]
-    for rule in ruleset.rules:
-        findings.extend(lint_rule(rule))
+def lint_instructions(instruction_set: InstructionSet) -> Tuple[Finding, ...]:
+    """Findings for all instructions, broken ones as `invalid`, sorted by id, code, detail."""
+    findings = [Finding(b.id, b.file, "invalid", b.error) for b in instruction_set.broken]
+    for instruction in instruction_set.instructions:
+        findings.extend(lint_instruction(instruction))
     return tuple(sorted(findings, key=lambda f: (f.id, f.code, f.detail)))

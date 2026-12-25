@@ -1,5 +1,5 @@
 #!/bin/sh
-# Git pre-commit hook: show which rules apply to the staged changes.
+# Git pre-commit hook: show which instructions apply to the staged changes.
 #
 # Matches are printed and do not block the commit. A lint finding (exit 1) or an
 # error (exit 2) does block it. `git commit --no-verify` skips the hook.
@@ -7,14 +7,14 @@
 # To use it, copy this file to .git/hooks/pre-commit and make it executable.
 # If the package is not installed for python3, point the hook at its checkout:
 #   git config trigger-based-context-injection.home /path/to/trigger-based-context-injection
-# The rules directory is .rules unless set with `git config trigger-based-context-injection.rules DIR`.
+# The instructions directory is .instructions unless set with `git config trigger-based-context-injection.instructions DIR`.
 set -eu
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-rules=$(git config --default .rules --get trigger-based-context-injection.rules)
-[ -d "$rules" ] || exit 0
+instructions=$(git config --default .instructions --get trigger-based-context-injection.instructions)
+[ -d "$instructions" ] || exit 0
 home=${TRIGGER_BASED_CONTEXT_INJECTION_HOME:-$(git config --default '' --get trigger-based-context-injection.home)}
 
 diff_file=$(mktemp "${TMPDIR:-/tmp}/trigger-based-context-injection.XXXXXX")
@@ -33,4 +33,4 @@ home = sys.argv.pop(1)
 if home:
     sys.path.insert(0, home)
 from trigger_based_context_injection.cli import main
-raise SystemExit(main())' "$home" check --rules "$rules" --diff "$diff_file"
+raise SystemExit(main())' "$home" check --instructions "$instructions" --diff "$diff_file"

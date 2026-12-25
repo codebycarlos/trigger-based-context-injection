@@ -1,25 +1,25 @@
 # Trigger-based context injection
 
-Give an AI model the right notes because of what is happening, not because it thought to look.
+Give an AI model the right instructions because of what is happening, not because it thought to look.
 
 ## The problem
 
 People write down instructions, warnings and know-how for AI models. Getting them to the
 model usually goes one of two ways:
 
-- **Load everything.** The context window fills with notes about things that are not
+- **Load everything.** The context window fills with instructions about things that are not
   happening, and the model can easily ignore the one it needed.
 - **Fetch on demand.** The model decides what to read. It does not look up a warning it does
   not know it needs.
 
 ## The technique
 
-Each note states its own triggers: conditions on the input in front of the model. Before the
-model sees that input, plain code checks the triggers and adds only the notes that match,
-each with the reason. The model has no say in the choice, so the same input always gets the
-same notes.
+Each instruction states its own triggers: conditions on the input in front of the model.
+Before the model sees that input, plain code checks the triggers and adds only the
+instructions that match, each with the reason. The model has no say in the choice, so the same
+input always gets the same instructions.
 
-![A change that drops a database column triggers three of five notes, and only those three reach the model](docs/images/how-it-works.svg)
+![A change that drops a database column triggers three of five instructions, and only those three reach the model](docs/images/how-it-works.svg)
 
 The input can be anything you can write a condition against: a code change, a message, a
 document, a tool call.
@@ -30,15 +30,15 @@ This is an implementation for changes to text files. Its input is a diff, and it
 are file paths and patterns for added or removed lines.
 
 Code review is the obvious use: a change that adds `DROP COLUMN` in `migrations/` brings in
-the note about rollback plans, and a comment edit does not. It works the same way on any text
-kept in git, such as configuration, infrastructure or documentation.
+the instruction about rollback plans, and a comment edit does not. It works the same way on any
+text kept in git, such as configuration, infrastructure or documentation.
 
 ## Quick start
 
 From a checkout of this repository, with Python 3.9 or later and nothing to install:
 
 ```sh
-python3 -m trigger_based_context_injection check --rules examples/rules --diff examples/diffs/data.diff
+python3 -m trigger_based_context_injection check --instructions examples/instructions --diff examples/diffs/data.diff
 ```
 
 ```text
@@ -54,12 +54,12 @@ review/describe-the-change: Say what the change is for
   always applies
 ```
 
-Add `--body` to include each note's text, ready to put in a prompt.
+Add `--body` to include each instruction's text, ready to put in a prompt.
 
-## A topic
+## An instruction
 
-A note is called a topic (a "rule" on the command line). This is
-[`destructive-sql.md`](examples/rules/data/destructive-sql.md):
+An instruction is a markdown file. This is
+[`destructive-sql.md`](examples/instructions/data/destructive-sql.md):
 
 ```markdown
 ---
@@ -81,17 +81,17 @@ Write down how to restore what is dropped.
 
 ## Limits
 
-- It is text matching, one line at a time. It can return an irrelevant note or miss a relevant
-  one.
+- It is text matching, one line at a time. It can return an irrelevant instruction or miss a
+  relevant one.
 - This tool needs a diff. It triggers nothing from a question or a plan, and its Claude Code
   hook speaks after an edit, not before.
 - Someone has to write the triggers and keep them current.
-- We have not measured whether it makes an assistant follow the notes more often.
+- We have not measured whether it makes an assistant follow the instructions more often.
 
 ## Use it on your project
 
-Put topics in `.rules/`, [install the command](docs/guide.md#install), then run this from
-your project's root:
+Put instructions in `.instructions/`, [install the command](docs/guide.md#install), then run
+this from your project's root:
 
 ```sh
 git diff HEAD | trigger-based-context-injection check --body

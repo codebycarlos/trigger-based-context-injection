@@ -7,7 +7,7 @@ the specification in the same change.
 
 - Python 3.9+ standard library only, with no dependencies.
 - No model calls, network access, or subprocesses in the package.
-- Dependencies point one way: `rules` and `diff` import no sibling module, `match`
+- Dependencies point one way: `instructions` and `diff` import no sibling module, `match`
   imports both, `lint` imports those three, and `cli` imports all.
 - `match.py` is the only evaluator and does no I/O.
 - Within one JSON output version, fields are only added.
@@ -22,6 +22,6 @@ python3 -m unittest discover -s tests
 
 A bug fix comes with a test that fails without it.
 
-## Examples and rules
+## Examples and instructions
 
-Write invented examples. Do not copy rules or code from a private codebase.
+Write invented examples. Do not copy instructions or code from a private codebase.

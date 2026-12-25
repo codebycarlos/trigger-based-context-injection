@@ -2,20 +2,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from trigger_based_context_injection.rules import (
-    RuleError,
-    SkippedRule,
+from trigger_based_context_injection.instructions import (
+    InstructionError,
+    SkippedInstruction,
     compile_glob,
     detect_format,
-    load_rules,
+    load_instructions,
     parse_example,
     parse_foreign_frontmatter,
     parse_frontmatter,
-    parse_rule,
+    parse_instruction,
     split_frontmatter,
 )
 
-SPEC_RULE = r"""---
+SPEC_INSTRUCTION = r"""---
 description: Pass subprocess arguments as a list
 paths: ['src/**/*.py']
 exclude: ['src/vendor/**']
@@ -34,15 +34,15 @@ Pass arguments as a list.
 """
 
 
-def rule(front, format="native"):
-    return parse_rule("---\n%s\n---\nbody\n" % front, "r", "r.md", format)
+def instruction(front, format="native"):
+    return parse_instruction("---\n%s\n---\nbody\n" % front, "r", "r.md", format)
 
 
 class FrontmatterTests(unittest.TestCase):
     def test_split(self):
         self.assertEqual(split_frontmatter("---\r\na: b\r\n---\r\nx\r\n"), ("a: b", "x\n"))
         self.assertEqual(split_frontmatter("x\n"), ("", "x\n"))
-        with self.assertRaises(RuleError):
+        with self.assertRaises(InstructionError):
             split_frontmatter("---\na: b\n")
 
     def test_values(self):
@@ -66,9 +66,9 @@ class FrontmatterTests(unittest.TestCase):
             "  description: a",
             "paths:\n  - a\n - b",
         ):
-            with self.subTest(bad=bad), self.assertRaises(RuleError):
+            with self.subTest(bad=bad), self.assertRaises(InstructionError):
                 parse_frontmatter(bad)
-        with self.assertRaisesRegex(RuleError, "did you mean 'paths'"):
+        with self.assertRaisesRegex(InstructionError, "did you mean 'paths'"):
             parse_frontmatter("path: x")
 
     def test_foreign_is_lenient(self):
@@ -100,7 +100,7 @@ class GlobTests(unittest.TestCase):
 
     def test_bad(self):
         for bad in ("", "src/", "a{b", "a}b", "{a,b}" * 12):
-            with self.subTest(bad=bad), self.assertRaises(RuleError):
+            with self.subTest(bad=bad), self.assertRaises(InstructionError):
                 compile_glob(bad)
 
 
@@ -116,13 +116,13 @@ class ExampleTests(unittest.TestCase):
         for raw, expected in cases.items():
             found = parse_example(raw)
             self.assertEqual((found.path, found.side, found.text), expected, raw)
-        with self.assertRaises(RuleError):
+        with self.assertRaises(InstructionError):
             parse_example(": x")
 
 
-class RuleTests(unittest.TestCase):
-    def test_spec_rule(self):
-        found = parse_rule(SPEC_RULE, "no-shell-true", "f.md")
+class InstructionTests(unittest.TestCase):
+    def test_spec_instruction(self):
+        found = parse_instruction(SPEC_INSTRUCTION, "no-shell-true", "f.md")
         self.assertEqual(found.body, "Pass arguments as a list.\n")
         self.assertTrue(found.added[0].search("subprocess.run(c, shell=True)"))
         self.assertEqual(found.allow, (("broad", "reviewed by hand"),))
@@ -140,33 +140,33 @@ class RuleTests(unittest.TestCase):
             "paths: [a]\nallow:\n- failed: no",
             "paths: [a]\nallow:\n- broad",
         ):
-            with self.subTest(bad=bad), self.assertRaises(RuleError):
-                rule(bad)
+            with self.subTest(bad=bad), self.assertRaises(InstructionError):
+                instruction(bad)
 
     def test_detect_format(self):
         for path, expected in {
             ".claude/rules/a/b.md": "claude",
             ".cursor/rules/b.mdc": "cursor",
             ".github/instructions/b.instructions.md": "copilot",
-            ".rules/claude/rules.md": "native",
+            ".instructions/claude/rules/a.md": "native",
         }.items():
             self.assertEqual(detect_format(Path(path)), expected, path)
 
     def test_imports(self):
-        self.assertTrue(rule("title: x", "claude").always)
-        claude = rule("paths:\n  - '*.py'", "claude")
+        self.assertTrue(instruction("title: x", "claude").always)
+        claude = instruction("paths:\n  - '*.py'", "claude")
         self.assertTrue(claude.paths[0].matches("a/b.py"))
 
-        cursor = rule("globs: *.{ts,tsx}, docs/*.md\nalwaysApply: false", "cursor")
+        cursor = instruction("globs: *.{ts,tsx}, docs/*.md\nalwaysApply: false", "cursor")
         self.assertEqual([g.source for g in cursor.paths], ["*.{ts,tsx}", "docs/*.md"])
         self.assertTrue(cursor.paths[0].matches("a/b.tsx"))
         self.assertFalse(cursor.paths[1].matches("a/docs/b.md"))
-        self.assertTrue(rule("alwaysApply: true\nglobs: a", "cursor").always)
-        self.assertIsInstance(rule("description: d", "cursor"), SkippedRule)
+        self.assertTrue(instruction("alwaysApply: true\nglobs: a", "cursor").always)
+        self.assertIsInstance(instruction("description: d", "cursor"), SkippedInstruction)
 
-        self.assertTrue(rule('applyTo: "**"', "copilot").always)
-        self.assertEqual(len(rule('applyTo: "a,b"', "copilot").paths), 2)
-        self.assertIsInstance(rule("x: y", "copilot"), SkippedRule)
+        self.assertTrue(instruction('applyTo: "**"', "copilot").always)
+        self.assertEqual(len(instruction('applyTo: "a,b"', "copilot").paths), 2)
+        self.assertIsInstance(instruction("x: y", "copilot"), SkippedInstruction)
 
 
 class LoadTests(unittest.TestCase):
@@ -186,18 +186,18 @@ class LoadTests(unittest.TestCase):
         self.write("r/b.md", b"\xff")
         self.write("r/c.mdc", "---\ndescription: d\n---\n")
         self.write("r/notes.txt", "ignored")
-        loaded = load_rules([self.root / "r"])
-        self.assertEqual([r.id for r in loaded.rules], ["z"])
+        loaded = load_instructions([self.root / "r"])
+        self.assertEqual([r.id for r in loaded.instructions], ["z"])
         self.assertEqual([r.id for r in loaded.broken], ["b", "sub/a"])
         self.assertEqual([r.id for r in loaded.skipped], ["c"])
-        self.assertEqual(loaded.rules[0].file, (self.root / "r/z.md").as_posix())
+        self.assertEqual(loaded.instructions[0].file, (self.root / "r/z.md").as_posix())
 
     def test_errors(self):
         (self.root / "empty").mkdir()
         self.write("one/a.md", "---\nalways: true\n---\n")
         for directories in (["missing"], ["empty"], ["one", "one"]):
-            with self.subTest(directories=directories), self.assertRaises(RuleError):
-                load_rules([self.root / d for d in directories])
+            with self.subTest(directories=directories), self.assertRaises(InstructionError):
+                load_instructions([self.root / d for d in directories])
 
 
 if __name__ == "__main__":

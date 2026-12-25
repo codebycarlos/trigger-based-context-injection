@@ -10,9 +10,9 @@ from unittest import mock
 from trigger_based_context_injection import cli
 from trigger_based_context_injection.lint import Finding
 from trigger_based_context_injection.match import Hit, Match, Trace
-from trigger_based_context_injection.rules import Rule
+from trigger_based_context_injection.instructions import Instruction
 
-SHELL_RULE = r"""---
+SHELL_INSTRUCTION = r"""---
 description: Pass subprocess arguments as a list
 paths: ['src/**/*.py']
 added: ['shell=True']
@@ -35,9 +35,9 @@ DIFF = """diff --git a/src/run.py b/src/run.py
 
 
 class ReportTests(unittest.TestCase):
-    def match(self, rule_id="r", count=7):
+    def match(self, instruction_id="r", count=7):
         hits = tuple(Hit("a.py", None, "added", n, "x", "x\x1b[2J") for n in range(1, count + 1))
-        return Match(Rule(id=rule_id, file=rule_id + ".md", format="native", body="Text"), hits)
+        return Match(Instruction(id=instruction_id, file=instruction_id + ".md", format="native", body="Text"), hits)
 
     def test_caps_hits_and_sorts_by_id(self):
         report = cli.to_report([self.match("b"), self.match("a")], [], [])
@@ -70,9 +70,9 @@ class CommandTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.rules = self.root / "rules"
-        self.rules.mkdir()
-        (self.rules / "no-shell.md").write_text(SHELL_RULE, encoding="utf-8")
+        self.instructions = self.root / "instructions"
+        self.instructions.mkdir()
+        (self.instructions / "no-shell.md").write_text(SHELL_INSTRUCTION, encoding="utf-8")
         self.diff = self.root / "change.diff"
         self.diff.write_text(DIFF, encoding="utf-8")
 
@@ -84,7 +84,7 @@ class CommandTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def check(self, *extra, **kwargs):
-        return self.run_cli("check", "--rules", str(self.rules), *extra, **kwargs)
+        return self.run_cli("check", "--instructions", str(self.instructions), *extra, **kwargs)
 
     def test_check_json_from_stdin(self):
         code, out, _ = self.check("--format", "json", stdin=DIFF)
@@ -102,40 +102,40 @@ class CommandTests(unittest.TestCase):
     def test_empty_diff_matches_nothing(self):
         code, out, _ = self.check()
         self.assertEqual(code, 0)
-        self.assertIn("No rules matched.", out)
+        self.assertIn("No instructions matched.", out)
 
-    def test_findings_exit_one_and_rule_still_matches(self):
-        weak = re.sub(r"skip:\n.*\n", "", SHELL_RULE)
-        (self.rules / "no-shell.md").write_text(weak, encoding="utf-8")
+    def test_findings_exit_one_and_instruction_still_matches(self):
+        weak = re.sub(r"skip:\n.*\n", "", SHELL_INSTRUCTION)
+        (self.instructions / "no-shell.md").write_text(weak, encoding="utf-8")
         code, out, _ = self.check("--format", "json", stdin=DIFF)
         report = json.loads(out)
         self.assertEqual(code, 1)
         self.assertEqual([f["code"] for f in report["findings"]], ["untested"])
         self.assertEqual(len(report["matched"]), 1)
-        self.assertEqual(self.run_cli("lint", "--rules", str(self.rules))[0], 1)
+        self.assertEqual(self.run_cli("lint", "--instructions", str(self.instructions))[0], 1)
 
     def test_clean_lint(self):
-        code, out, _ = self.run_cli("lint", "--rules", str(self.rules))
+        code, out, _ = self.run_cli("lint", "--instructions", str(self.instructions))
         self.assertEqual(code, 0)
-        self.assertIn("1 rules checked, 0 findings", out)
+        self.assertIn("1 instructions checked, 0 findings", out)
 
     def test_explain(self):
-        code, out, _ = self.run_cli("explain", "no-shell", "--rules", str(self.rules), stdin=DIFF)
+        code, out, _ = self.run_cli("explain", "no-shell", "--instructions", str(self.instructions), stdin=DIFF)
         self.assertEqual(code, 0)
         self.assertIn("src/run.py: applies", out)
 
-    def test_explain_unknown_rule(self):
-        code, _, err = self.run_cli("explain", "no-shel", "--rules", str(self.rules))
+    def test_explain_unknown_instruction(self):
+        code, _, err = self.run_cli("explain", "no-shel", "--instructions", str(self.instructions))
         self.assertEqual(code, 2)
         self.assertIn("did you mean no-shell?", err)
 
     def test_bad_input_exits_two(self):
         self.assertEqual(self.check(stdin="not a diff\n")[0], 2)
         self.assertEqual(self.check("--diff", str(self.root / "absent"))[0], 2)
-        self.assertEqual(self.run_cli("lint", "--rules", str(self.root / "absent"))[0], 2)
+        self.assertEqual(self.run_cli("lint", "--instructions", str(self.root / "absent"))[0], 2)
         empty = self.root / "empty"
         empty.mkdir()
-        self.assertEqual(self.run_cli("lint", "--rules", str(empty))[0], 2)
+        self.assertEqual(self.run_cli("lint", "--instructions", str(empty))[0], 2)
         self.assertEqual(self.run_cli("check", "--format", "xml")[0], 2)
         self.assertEqual(self.run_cli()[0], 2)
 
