@@ -1,45 +1,69 @@
 # Trigger-based context injection
 
-Give an AI model the right instructions because of what is happening, not because it thought to look.
+**Give an AI model only the instructions that fit the change you made.**
 
-## The problem
+Give a model all your instructions at once and it can miss the one your change needs. Here you write
+each instruction once and say when it applies. Ordinary code, not the model, checks your changes
+and picks the ones that fit. That is trigger-based context injection.
 
-People write down instructions, warnings and know-how for AI models. Getting them to the
-model usually goes one of two ways:
+For example, you want a rollback plan (a plan to undo it) whenever someone drops a database
+column. You write that instruction once, with the words to look for, such as `DROP COLUMN`. When a
+change to a `.sql` file adds those words, the instruction is picked. When a change adds no such
+words, for example a typo fixed on another line, it is left out.
 
-- **Load everything.** The context window fills with instructions about things that are not
-  happening, and the model can easily ignore the one it needed.
-- **Fetch on demand.** The model decides what to read. It does not look up a warning it does
-  not know it needs.
-
-## The technique
-
-Each instruction states its own triggers: conditions on the input in front of the model.
-Before the model sees that input, plain code checks the triggers and adds only the
-instructions that match, each with the reason. The model has no say in the choice, so the same
-input always gets the same instructions.
+This repository explains the idea and has a small command-line tool that does it for one case:
+changes to text files kept in git. It does not call a model and does not plug into chat apps.
 
 ![A change that drops a database column triggers three of five instructions, and only those three reach the model](docs/images/how-it-works.svg)
 
-The input can be anything you can write a condition against: a code change, a message, a
-document, a tool call.
+## How you would use it
 
-## What this tool covers
+The command is the engine. Something else usually runs it for you:
 
-This is an implementation for changes to text files. Its input is a diff, and its triggers
-are file paths and patterns for added or removed lines.
+| Where | What happens |
+|---|---|
+| Your own script, skill or plugin | Runs `check --body` and puts the output in the prompt |
+| An assistant's hook | Adds the matching instructions while the assistant works |
+| A Git pre-commit hook | Stops a commit when an instruction has a mistake, and shows what matched |
+| A CI job | Lists what matched on each pull request |
 
-Code review is the obvious use: a change that adds `DROP COLUMN` in `migrations/` brings in
-the instruction about rollback plans, and a comment edit does not. It works the same way on any
-text kept in git, such as configuration, infrastructure or documentation.
+It works with any assistant or model that reads text. The only ready-made AI integration so far
+is for [Claude Code](integrations/claude-code/). The [pre-commit hook](integrations/pre-commit/)
+and [CI example](integrations/ci/) involve no AI.
 
-## Quick start
+## Use cases
 
-From a checkout of this repository, with Python 3.9 or later and nothing to install:
+Code review is the most common one:
+
+- A database change adds `DROP COLUMN`: ask for a way to restore it.
+- A test loses an assertion: ask why.
+- A line builds a shell command from input: say how to do it safely.
+
+It works for other text you keep in git too:
+
+- A settings file turns debug mode on.
+- A recipe adds nuts: name the allergen.
+- A price list changes: say whether VAT is included.
+
+The [example instructions](examples/instructions/) cover these and more.
+
+## Why not your assistant's own rule files?
+
+Often you should. Claude Code, Cursor and Copilot can all load rules by file path. Use this when a
+path is too broad: it checks the lines that changed, shows why each instruction was picked, and
+runs in CI.
+
+## Try it
+
+You need git and Python 3.9 or later, with nothing to install:
 
 ```sh
+git clone https://github.com/codebycarlos/trigger-based-context-injection.git
+cd trigger-based-context-injection
 python3 -m trigger_based_context_injection check --instructions examples/instructions --diff examples/diffs/data.diff
 ```
+
+This only prints text. It contacts no AI and changes no files.
 
 ```text
 data/destructive-sql: Dropping data needs a rollback plan
@@ -54,9 +78,10 @@ review/describe-the-change: Say what the change is for
   always applies
 ```
 
-Add `--body` to include each instruction's text, ready to put in a prompt.
+Each entry shows the file, the pattern for file paths (a "glob") and the line that triggered it.
+Add `--body` to get each instruction's text, ready to put in a prompt.
 
-## An instruction
+## Write an instruction
 
 An instruction is a markdown file. This is
 [`destructive-sql.md`](examples/instructions/data/destructive-sql.md):
@@ -77,25 +102,42 @@ skip:
 Write down how to restore what is dropped.
 ```
 
-`match` and `skip` are examples that must and must not trigger, and `lint` checks them.
+- `paths`: which files it is about.
+- `added`: patterns that an added line must match.
+- `match` and `skip`: examples that must and must not trigger. Write at least two `match` and one
+  `skip`, and `lint` checks them.
+- The text underneath is what the model reads.
 
-## Limits
-
-- It is text matching, one line at a time. It can return an irrelevant instruction or miss a
-  relevant one.
-- This tool needs a diff. It triggers nothing from a question or a plan, and its Claude Code
-  hook speaks after an edit, not before.
-- Someone has to write the triggers and keep them current.
-- We have not measured whether it makes an assistant follow the instructions more often.
+For an instruction that applies to every change, use `always: true` instead of triggers.
 
 ## Use it on your project
 
-Put instructions in `.instructions/`, [install the command](docs/guide.md#install), then run
-this from your project's root:
+[Install the command](docs/guide.md#install). Then, in a git repository with at least one commit:
 
 ```sh
+mkdir .instructions
+cp /path/to/trigger-based-context-injection/examples/instructions/data/destructive-sql.md .instructions/
+echo 'DROP TABLE drafts;' > cleanup.sql
+git add -N cleanup.sql
 git diff HEAD | trigger-based-context-injection check --body
 ```
 
-The [guide](docs/guide.md) covers triggers, the linter and AI tool hooks. See also the
-[specification](docs/spec.md), [contributing](CONTRIBUTING.md) and the [MIT licence](LICENSE).
+You see the instruction and its text. To remove the trial file:
+
+```sh
+git rm --cached cleanup.sql && rm cleanup.sql
+```
+
+## Limits
+
+- It is text matching, one line at a time. It can pick an instruction that does not matter or miss
+  one that does.
+- It needs a change. A question or a plan triggers nothing.
+- Someone has to write the instructions and keep them current.
+- We have not measured whether it makes a model follow the instructions more often.
+
+## Guide, spec and contributing
+
+The [guide](docs/guide.md) covers commands, triggers and the linter. See also
+[related tools](docs/spec.md#what-already-exists), the [specification](docs/spec.md),
+[contributing](CONTRIBUTING.md) and the [MIT licence](LICENSE).

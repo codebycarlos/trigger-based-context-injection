@@ -12,13 +12,18 @@ python3 -m venv ~/.venvs/trigger-based-context-injection
 source ~/.venvs/trigger-based-context-injection/bin/activate
 ```
 
+Replace `/path/to/` with where your checkout is, and run the `source` line again in each new
+terminal.
+
 Or skip installing. Set `PYTHONPATH=/path/to/trigger-based-context-injection`, then type
 `python3 -m trigger_based_context_injection` wherever this page says
 `trigger-based-context-injection`.
 
 ## Use
 
-Run these from your project's root. Instructions are markdown files in `.instructions/`.
+Run these from your project's root. Instructions are markdown files in `.instructions/`,
+and an instruction's name is its file name without `.md`. In the table, use your main branch's name
+for `main`. If git is set to always use colour, run `git diff --no-color HEAD`.
 
 | Command | What it does |
 |---|---|
@@ -44,22 +49,9 @@ A pipe hides a failed `git diff`, which then looks like an empty diff, so script
 `check --body` prints the matched instructions with their text, ready to put in a prompt. Add
 `--format json` if your own code builds the prompt.
 
-For Claude Code, [`integrations/claude-code/`](../integrations/claude-code/) has a hook that
-does this after each file edit: it diffs that file against the last commit and adds the
-triggered instructions to the assistant's context. Merge `settings.example.json` into your
-project's `.claude/settings.json` and put your checkout's path in it. When the assistant adds
-the `shell=True` line to `src/run.py`, the hook hands it this:
-
-```text
-Written instructions that apply to the changes in src/run.py:
-
-## no-shell-true: Pass subprocess arguments as a list
-Triggered at line 2.
-Never build a shell string from input. Pass the arguments as a list.
-```
-
-[`integrations/`](../integrations/) also has a Git pre-commit hook and an example GitHub
-Actions workflow. Each file says how to install it.
+[`integrations/`](../integrations/) has a Git pre-commit hook, which blocks a commit when an
+instruction has a mistake, and an example GitHub Actions workflow. For Claude Code there is also
+[a hook and a skill](../integrations/claude-code/).
 
 ## How triggers work
 
@@ -108,9 +100,6 @@ untested  untested: no skip example  [examples/weak-instructions/untested.md]
   does not matter or miss one that does.
 - The linter's judgements are estimates. It does not measure triggers against your
   repository.
-- The Claude Code hook sees edits made with the Edit, Write and NotebookEdit tools, not
-  files changed by shell commands. It adds an instruction again on each matching edit, and truncates
-  what it adds at 8,000 characters.
 - A new file that Git does not track yet is not in `git diff HEAD`.
 - A regular expression that backtracks too long stops the run. This protection is partial
   outside Unix, so trust instruction files as you trust code.
