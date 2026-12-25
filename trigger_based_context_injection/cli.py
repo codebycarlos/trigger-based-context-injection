@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     output.add_argument("--format", choices=("json", "text"), default="text")
 
     parser = argparse.ArgumentParser(
-        prog="rulematch",
+        prog="trigger-based-context-injection",
         description="Which written rules apply to this diff, and why.",
     )
     commands = parser.add_subparsers(dest="command", metavar="command")
@@ -270,5 +270,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         return args.run(args)
     except (RuleError, DiffError, OSError, UnicodeError) as error:
-        sys.stderr.write("rulematch: %s\n" % _clean(str(error)))
+        sys.stderr.write("trigger-based-context-injection: %s\n" % _clean(str(error)))
         return EXIT_USAGE

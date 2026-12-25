@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rulematch.diff import DiffError, FileChange, Line, decode_path, parse_diff
+from trigger_based_context_injection.diff import DiffError, FileChange, Line, decode_path, parse_diff
 
 
 def git(path, body="", head=None):

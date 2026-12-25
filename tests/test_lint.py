@@ -1,8 +1,8 @@
 import re
 import unittest
 
-from rulematch import lint
-from rulematch.rules import BrokenRule, Rule, RuleSet, compile_glob, parse_example
+from trigger_based_context_injection import lint
+from trigger_based_context_injection.rules import BrokenRule, Rule, RuleSet, compile_glob, parse_example
 
 
 def rule(paths=(), added=(), removed=(), match=(), skip=(), **extra):

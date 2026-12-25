@@ -1,9 +1,9 @@
-# rulematch specification
+# Trigger-based context injection specification
 
-rulematch answers "which of these written rules apply to this diff, and why". It matches
-file path globs and regular expressions over changed lines, and its linter rejects weak
-triggers. It uses the Python 3.9+ standard library only, calls no model and runs no network
-or subprocess code.
+Trigger-based context injection answers "which of these written rules apply to this diff,
+and why". It matches file path globs and regular expressions over changed lines, and its
+linter rejects weak triggers. It uses the Python 3.9+ standard library only, calls no model
+and runs no network or subprocess code.
 
 ## What already exists
 
@@ -21,7 +21,7 @@ Checked against each project's public pages on 25 December 2026. Nothing was run
 [RuleMule](https://github.com/hjanuschka/rulemule) is in private preview and its public page
 does not say how it works, so no comparison is made.
 
-Matching by path and content is not new, and we do not claim it. What rulematch puts
+Matching by path and content is not new, and we do not claim it. What this project puts
 together is a model-free answer for a diff, the reason each topic matched, and a linter for
 weak triggers. We have not shown that no other tool does the same.
 
@@ -105,7 +105,7 @@ apply" without rewriting them. Detection is by file name.
   hand, so it is listed under `skipped`, as is a Copilot file with no `applyTo`.
 - An imported glob with no `/` is treated as `**/<glob>`. Claude Code documents this. For
   Cursor and Copilot it is our assumption, and one Cursor example suggests `*.ts` may mean
-  the root only, so rulematch can match more than Cursor does.
+  the root only, so this tool can match more than Cursor does.
 - `[...]` classes stay literal in every format, although Claude Code reads them as classes.
 - Imported rules have no examples, so `untested` does not apply to them.
 - Continue's `regex` is not imported: it tests whole-file content, not changed lines.
@@ -135,13 +135,13 @@ is not part of the line. A bare path is a change with no lines, for path-only ru
 ## Command line
 
 ```
-rulematch check   [--rules DIR] [--diff FILE] [--format json|text] [--body]
-rulematch lint    [--rules DIR] [--format json|text]
-rulematch explain RULE_ID [--rules DIR] [--diff FILE]
+trigger-based-context-injection check   [--rules DIR] [--diff FILE] [--format json|text] [--body]
+trigger-based-context-injection lint    [--rules DIR] [--format json|text]
+trigger-based-context-injection explain RULE_ID [--rules DIR] [--diff FILE]
 ```
 
 The diff is read from stdin unless `--diff` names a file, for example
-`git diff main... | python3 -m rulematch check`. `--rules` may repeat. `check` also lints.
+`git diff main... | python3 -m trigger_based_context_injection check`. `--rules` may repeat. `check` also lints.
 `--body` adds rule text to the output. `explain` shows each condition per file and which
 failed first.
 
@@ -173,11 +173,11 @@ sorted by id and hits by path, line and side. Fields are only added within a ver
 
 | Module | Owns |
 |---|---|
-| `rulematch/rules.py` | Rule files, frontmatter, imports, globs, examples |
-| `rulematch/diff.py` | Unified diff parsing |
-| `rulematch/match.py` | The one evaluator used by check, explain and example tests; no I/O |
-| `rulematch/lint.py` | Findings and the line corpus |
-| `rulematch/cli.py` | Arguments, I/O, rendering, exit codes |
+| `trigger_based_context_injection/rules.py` | Rule files, frontmatter, imports, globs, examples |
+| `trigger_based_context_injection/diff.py` | Unified diff parsing |
+| `trigger_based_context_injection/match.py` | The one evaluator used by check, explain and example tests; no I/O |
+| `trigger_based_context_injection/lint.py` | Findings and the line corpus |
+| `trigger_based_context_injection/cli.py` | Arguments, I/O, rendering, exit codes |
 
 Dependencies point one way: `rules` and `diff` import no sibling, `match` imports both,
 `lint` imports those three, `cli` imports all.
@@ -189,7 +189,7 @@ diffstat, just a Git header after it. So with `--no-stat`, a whole diff quoted i
 is still read. It drops a byte order mark from a file's first line.
 It decodes Git's quoted paths and rejects combined (merge) diffs.
 
-## Limits, to repeat in the README
+## Limits, to repeat in the guide
 
 Patterns are line-based. Python `re` has no timeout, so each search runs under a CPU-time
 limit on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are

@@ -3,10 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rulematch import lint
-from rulematch.diff import parse_diff
-from rulematch.match import MatchError
-from rulematch.rules import RuleError, compile_glob, load_rules, parse_rule
+from trigger_based_context_injection import lint
+from trigger_based_context_injection.diff import parse_diff
+from trigger_based_context_injection.match import MatchError
+from trigger_based_context_injection.rules import RuleError, compile_glob, load_rules, parse_rule
 
 RULE = "---\npaths: ['src/**']\n---\nbody\n"
 

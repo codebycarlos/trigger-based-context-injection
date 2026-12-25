@@ -28,7 +28,7 @@ EXPECTED = {
 
 def run(*args, stdin=""):
     return subprocess.run(
-        [sys.executable, "-m", "rulematch", *args],
+        [sys.executable, "-m", "trigger_based_context_injection", *args],
         cwd=str(ROOT),
         input=stdin,
         capture_output=True,

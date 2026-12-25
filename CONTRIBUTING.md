@@ -1,6 +1,6 @@
 # Contributing
 
-[docs/spec.md](docs/spec.md) says how rulematch behaves. A change in behaviour updates
+[docs/spec.md](docs/spec.md) says how the tool behaves. A change in behaviour updates
 the specification in the same change.
 
 ## Constraints

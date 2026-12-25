@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rulematch.rules import (
+from trigger_based_context_injection.rules import (
     RuleError,
     SkippedRule,
     compile_glob,

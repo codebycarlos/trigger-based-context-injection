@@ -1,10 +1,10 @@
 # Example GitHub Actions workflow, inactive where it is.
 # To use it:
-#   - copy it to .github/workflows/rulematch.yml beside your rules
-#   - vendor the package at tools/rulematch/rulematch/
+#   - copy it to .github/workflows/trigger-based-context-injection.yml beside your rules
+#   - vendor the package at tools/trigger-based-context-injection/trigger_based_context_injection/
 #
 # The pull request supplies both rules and tool: advice, not a security control.
-name: rulematch
+name: trigger-based-context-injection
 
 on:
   pull_request:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  rulematch:
+  trigger-based-context-injection:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -27,18 +27,18 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PYTHONPATH: tools/rulematch
+          PYTHONPATH: tools/trigger-based-context-injection
         run: |
           git diff --no-color --no-ext-diff --find-renames --submodule=short \
             "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pr.diff"
 
           status=0
-          python3 -m rulematch check --diff "$RUNNER_TEMP/pr.diff" \
+          python3 -m trigger_based_context_injection check --diff "$RUNNER_TEMP/pr.diff" \
             > "$RUNNER_TEMP/report.txt" || status=$?
 
           cat "$RUNNER_TEMP/report.txt"
           # Indented, so rule text is shown as is and not rendered as markdown.
-          { echo "### rulematch"; echo; sed 's/^/    /' "$RUNNER_TEMP/report.txt"; } \
+          { echo "### trigger-based-context-injection"; echo; sed 's/^/    /' "$RUNNER_TEMP/report.txt"; } \
             >> "$GITHUB_STEP_SUMMARY"
 
           # 1 means a lint finding, 2 means the check could not run.

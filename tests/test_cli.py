@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rulematch import cli
-from rulematch.lint import Finding
-from rulematch.match import Hit, Match, Trace
-from rulematch.rules import Rule
+from trigger_based_context_injection import cli
+from trigger_based_context_injection.lint import Finding
+from trigger_based_context_injection.match import Hit, Match, Trace
+from trigger_based_context_injection.rules import Rule
 
 SHELL_RULE = r"""---
 description: Pass subprocess arguments as a list

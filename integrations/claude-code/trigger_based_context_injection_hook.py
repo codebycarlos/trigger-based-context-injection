@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Claude Code PostToolUse hook: tell the assistant which rules its edit triggers.
 
-It diffs the edited file against HEAD, runs `rulematch check` on that diff and
+It diffs the edited file against HEAD, runs `trigger-based-context-injection check` on that diff and
 returns the matching rules as extra context. It never blocks a tool call.
 
 To install, merge settings.example.json (beside this file) into your project's
-.claude/settings.json and replace /path/to/rulematch with this checkout's path.
+.claude/settings.json and replace /path/to/trigger-based-context-injection with this checkout's path.
 Environment variables:
-  RULEMATCH_HOME   directory holding the rulematch package
+  TRIGGER_BASED_CONTEXT_INJECTION_HOME   directory holding the trigger-based-context-injection package
                    (default: the checkout this file is in)
-  RULEMATCH_RULES  rules directory, relative to the repository root
+  TRIGGER_BASED_CONTEXT_INJECTION_RULES  rules directory, relative to the repository root
                    (default: .rules)
 """
 
@@ -26,11 +26,11 @@ MAX_CONTEXT = 8000
 TIMEOUT = 10
 
 # Drops the working directory from sys.path, so that files in the repository
-# being edited cannot shadow rulematch or the standard library.
+# being edited cannot shadow the package or the standard library.
 BOOTSTRAP = """import sys
 sys.path[:] = [p for p in sys.path if p]
 sys.path.insert(0, sys.argv.pop(1))
-from rulematch.cli import main
+from trigger_based_context_injection.cli import main
 raise SystemExit(main())"""
 
 DIFF_FLAGS = [
@@ -78,7 +78,7 @@ def file_diff(root: Path, name: str) -> bytes:
 
 
 def matched_rules(root: Path, rules: str, diff: bytes) -> List[Dict[str, Any]]:
-    home = os.environ.get("RULEMATCH_HOME") or str(Path(__file__).resolve().parents[2])
+    home = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_HOME") or str(Path(__file__).resolve().parents[2])
     result = subprocess.run(
         [sys.executable, "-c", BOOTSTRAP, home,
          "check", "--rules", rules, "--format", "json", "--body"],
@@ -105,7 +105,7 @@ def describe(name: str, matched: List[Dict[str, Any]]) -> str:
             parts.append(rule["body"].strip())
     text = "\n".join(parts)
     if len(text) > MAX_CONTEXT:
-        text = text[:MAX_CONTEXT] + "\n[cut: run `rulematch check --body` for the rest]"
+        text = text[:MAX_CONTEXT] + "\n[cut: run `trigger-based-context-injection check --body` for the rest]"
     return text
 
 
@@ -122,7 +122,7 @@ def context_for(event: Dict[str, Any]) -> Optional[str]:
     if top.returncode != 0:
         return None
     root = Path(os.fsdecode(top.stdout.rstrip(b"\n"))).resolve()
-    rules = os.environ.get("RULEMATCH_RULES", ".rules")
+    rules = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_RULES", ".rules")
     if not (root / rules).is_dir():
         return None
 
@@ -141,7 +141,7 @@ def main() -> int:
             output = {"hookEventName": "PostToolUse", "additionalContext": context}
             print(json.dumps({"hookSpecificOutput": output}))
     except Exception as error:  # an advisory hook must not disturb the session
-        print(f"rulematch hook: {error}", file=sys.stderr)
+        print(f"trigger-based-context-injection hook: {error}", file=sys.stderr)
     return 0
 
 

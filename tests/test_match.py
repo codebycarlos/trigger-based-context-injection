@@ -3,9 +3,9 @@ import threading
 import unittest
 from unittest import mock
 
-from rulematch import match
-from rulematch.diff import FileChange, Line
-from rulematch.rules import Example, Rule, compile_glob
+from trigger_based_context_injection import match
+from trigger_based_context_injection.diff import FileChange, Line
+from trigger_based_context_injection.rules import Example, Rule, compile_glob
 
 PY = compile_glob("src/**/*.py")
 VENDOR = compile_glob("src/vendor/**")

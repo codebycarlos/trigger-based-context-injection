@@ -1,160 +1,100 @@
-# rulematch
+# Trigger-based context injection
 
-An AI assistant given every convention, note and warning you have will read a lot that has
-nothing to do with the change in front of it. rulematch reads the diff and picks only the
-topics that change triggers. It says why it picked each one, and it warns you about weak
-triggers. It calls no model and needs only Python 3.9 or later.
+Put the right notes in front of an AI assistant because of what changed, not because it
+thought to look.
 
-## A tiny example
+## The problem
 
-A topic is a markdown file: triggers at the top, the text to hand over below. This one is
-`.rules/no-shell-true.md`:
+Teams write down conventions and hard-won warnings for their AI tools. Getting them to the
+model usually goes one of two ways:
+
+- **Load everything.** It fills the context window with notes about code you are not touching,
+  and the model can easily ignore the one it needed.
+- **Fetch on demand.** The model decides what to read, or file paths decide. A model does not
+  look up a warning it does not know it needs, and a path cannot tell a `DROP COLUMN` from a
+  comment edit.
+
+## The technique
+
+Each note carries its own triggers: file paths, plus patterns for added or removed lines.
+The tool reads a diff and returns only the notes it triggers, each with the reason. No model
+is involved in choosing, so the same diff always gets the same notes.
+
+```mermaid
+flowchart LR
+    diff["A diff<br/>adds DROP COLUMN<br/>in migrations/"] --> match{"Which triggers<br/>match?"}
+    match -->|yes| a["destructive-sql"]
+    match -->|yes| b["migration-review"]
+    match -->|always| c["describe-the-change"]
+    match -.->|no| d["no-print, no-inner-html<br/>and the other topics"]
+    a --> context["Context:<br/>only these three"]
+    b --> context
+    c --> context
+```
+
+## Quick start
+
+From a checkout of this repository, with Python 3.9 or later and nothing to install:
+
+```sh
+python3 -m trigger_based_context_injection check --rules examples/rules --diff examples/diffs/data.diff
+```
+
+```text
+data/destructive-sql: Dropping data needs a rollback plan
+  migrations/0007_drop_drafts.sql:1  (glob **/*.sql, added line matches (?i)\bdrop\s+(table|column)\b)
+      ALTER TABLE notes DROP COLUMN draft;
+
+data/migration-review: Migrations need a second reviewer
+  migrations/0006_tags.sql  (glob migrations/**)
+  migrations/0007_drop_drafts.sql  (glob migrations/**)
+
+review/describe-the-change: Say what the change is for
+  always applies
+```
+
+Add `--body` to include each note's text, ready to put in a prompt.
+
+## A topic
+
+A note is called a topic (a "rule" on the command line). This is
+[`destructive-sql.md`](examples/rules/data/destructive-sql.md):
 
 ```markdown
 ---
-description: Pass subprocess arguments as a list
-paths: ['src/**/*.py']
-added: ['shell=True']
+description: Dropping data needs a rollback plan
+paths:
+  - '**/*.sql'
+added:
+  - '(?i)\bdrop\s+(table|column)\b'
 match:
-  - 'src/a.py: subprocess.run(cmd, shell=True)'
-  - 'src/jobs/b.py: subprocess.call(x, shell=True)'
+  - 'migrations/1.sql: DROP TABLE drafts;'
+  - 'db/x.sql: alter table t drop column c;'
 skip:
-  - 'src/a.py: subprocess.run(["ls"])'
+  - 'db/x.sql: CREATE TABLE drafts (id int);'
 ---
-Never build a shell string from input. Pass the arguments as a list.
+Write down how to restore what is dropped.
 ```
 
-Add `subprocess.run(cmd, shell=True)` to `src/run.py`, then run:
-
-```sh
-git diff HEAD | rulematch check --body
-```
-
-```text
-no-shell-true: Pass subprocess arguments as a list
-  src/run.py:2  (glob src/**/*.py, added line matches shell=True)
-      subprocess.run(cmd, shell=True)
-
-    Never build a shell string from input. Pass the arguments as a list.
-```
-
-A change that triggers nothing prints `No rules matched.` The command line and the folder
-name say "rule" for what this page calls a topic.
-
-## Install
-
-From a checkout of this repository:
-
-```sh
-python3 -m venv ~/.venvs/rulematch
-~/.venvs/rulematch/bin/pip install /path/to/rulematch
-source ~/.venvs/rulematch/bin/activate
-```
-
-Or skip installing: set `PYTHONPATH=/path/to/rulematch` and type `python3 -m rulematch`
-wherever this page says `rulematch`.
-
-## Use
-
-Run these from your project's root.
-
-| Command | What it does |
-|---|---|
-| `git diff HEAD \| rulematch check` | Topics triggered by your uncommitted changes to tracked files |
-| `git diff main... \| rulematch check` | Topics triggered by the commits on your branch |
-| `git diff HEAD \| rulematch explain no-shell-true` | Which conditions of one topic passed or failed |
-| `rulematch lint` | Problems in the topics themselves |
-
-`--rules DIR` reads another folder and may be repeated. `--diff FILE` reads a saved diff.
-`--format json` gives `check` and `lint` machine-readable output.
-
-| Exit code | Meaning |
-|---|---|
-| 0 | No linter findings, whether or not anything matched |
-| 1 | At least one linter finding |
-| 2 | It could not run: bad usage, bad diff, or a missing, empty or linked rules folder |
-
-A pipe hides a failed `git diff`, which then looks like an empty diff, so scripts need
-`set -o pipefail`.
-
-## Feeding an AI's context
-
-`check --body` prints the matched topics with their text, ready to put in a prompt. Add
-`--format json` if your own code builds the prompt.
-
-For Claude Code, [`integrations/claude-code/`](integrations/claude-code/) has a hook that
-does this after each file edit: it diffs that file against the last commit and adds the
-triggered topics to the assistant's context. Merge `settings.example.json` into your
-project's `.claude/settings.json` and put your checkout's path in it. When the assistant adds
-the `shell=True` line to `src/run.py`, the hook hands it this:
-
-```text
-Written rules that apply to the changes in src/run.py:
-
-## no-shell-true: Pass subprocess arguments as a list
-Triggered at line 2.
-Never build a shell string from input. Pass the arguments as a list.
-```
-
-[`integrations/`](integrations/) also has a Git pre-commit hook and an example GitHub
-Actions workflow. Each file says how to install it.
-
-## How triggers work
-
-| Key | The topic is picked when |
-|---|---|
-| `paths` | A changed file matches one of these globs |
-| `exclude` | ...and matches none of these |
-| `added`, `removed` | ...and an added or removed line matches one of these regular expressions |
-| `unless` | ...on a line that does not also match one of these |
-| `always: true` | The diff is not empty |
-
-One file has to pass every condition. Unchanged lines never count. `match` and `skip` are
-examples that must and must not trigger. The [specification](docs/spec.md) has the details.
-
-rulematch also reads Claude Code (`.claude/rules`), Cursor (`*.mdc`) and Copilot
-(`*.instructions.md`) files, using their paths only. Point `--rules` at their folder. The
-[specification](docs/spec.md#importing-path-only-rule-formats) says where the matching may
-differ from each tool's.
-
-## The linter
-
-`rulematch lint` checks each trigger against its examples and a small built-in sample of
-code. From this repository:
-
-```sh
-rulematch lint --rules examples/weak-rules
-```
-
-```text
-broad  broad: pattern \w matches 87% of ordinary code lines  [examples/weak-rules/broad.md]
-failed  failed: skip example applies: a.py: model.eval()  [examples/weak-rules/failed.md]
-invalid  invalid: unknown key 'path', did you mean 'paths'?  [examples/weak-rules/invalid.md]
-narrow  narrow: added pattern \bexecfile\( hits no match example  [examples/weak-rules/narrow.md]
-untested  untested: fewer than two distinct match examples  [examples/weak-rules/untested.md]
-untested  untested: no skip example  [examples/weak-rules/untested.md]
-5 rules checked, 6 findings
-```
-
-`check` runs the linter too. A topic with a finding still matches, unless the finding is
-`invalid`. `allow: ['broad: reason']` silences `broad`, `narrow` or `untested` for one topic.
+`match` and `skip` are examples that must and must not trigger, and `lint` checks them.
 
 ## Limits
 
-- Patterns see one changed line at a time.
-- A trigger is text matching. It does not understand the code, so it can pick a topic that
-  does not matter or miss one that does.
-- The linter's judgements are estimates. It does not measure triggers against your
-  repository.
-- The Claude Code hook sees edits made with the Edit, Write and NotebookEdit tools, not
-  files changed by shell commands. It adds a topic again on each matching edit, and truncates
-  what it adds at 8,000 characters.
-- A new file that Git does not track yet is not in `git diff HEAD`.
-- A regular expression that backtracks too long stops the run. This protection is partial
-  outside Unix, so trust topic files as you trust code.
-- Matching by path and content is not new. The
-  [specification](docs/spec.md#what-already-exists) lists related tools.
+- It is text matching, one line at a time. It can return an irrelevant note or miss a relevant
+  one.
+- It needs a diff. Nothing is triggered while you are only planning or asking questions, and
+  the Claude Code hook speaks after an edit, not before.
+- Someone has to write the triggers and keep them current.
+- We have not measured whether it makes an assistant follow the notes more often.
 
-## Licence
+## Use it on your project
 
-[MIT](LICENSE). To change the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Put topics in `.rules/`, [install the command](docs/guide.md#install), then run this from
+your project's root:
+
+```sh
+git diff HEAD | trigger-based-context-injection check --body
+```
+
+The [guide](docs/guide.md) covers triggers, the linter and AI tool hooks. See also the
+[specification](docs/spec.md), [contributing](CONTRIBUTING.md) and the [MIT licence](LICENSE).
