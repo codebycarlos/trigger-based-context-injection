@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"/path/to/trigger-based-context-injection/integrations/claude-code/trigger_based_context_injection_hook.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/trigger_based_context_injection_hook.py\"",
             "timeout": 30
           }
         ]

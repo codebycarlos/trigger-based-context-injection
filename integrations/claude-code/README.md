@@ -3,21 +3,32 @@
 This folder holds everything specific to Claude Code. The rest of the project works with any
 assistant.
 
-First [install the command](../../docs/guide.md#install) and put your instructions in
-`.instructions/` in your project.
+This folder is a plugin. It adds two things: instructions while Claude edits, and a review you can
+ask for.
+
+## Install
+
+1. [Install the command](../../docs/guide.md#install) so it's on your `PATH`.
+2. In Claude Code, run:
+
+   ```text
+   /plugin marketplace add codebycarlos/trigger-based-context-injection
+   /plugin install trigger-based-context-injection@trigger-based-context-injection
+   ```
+
+3. Put your instructions in `.instructions/` in your project. In projects without that folder, the
+   plugin does nothing.
+
+Instruction text from a project is shown to Claude, so only use it in projects you trust.
 
 ## Ask for a review
 
-Copy [`skills/review-with-instructions/`](skills/review-with-instructions/) into your project's
-`.claude/skills/`. Start Claude Code with the command on your `PATH`, then ask it to "review my
-current changes".
+Ask Claude to "review my current changes".
 
-## Add instructions while it edits
+## While it edits
 
 The hook runs after each file edit, not before. It compares that file with the last commit and
-adds the triggered instructions to what Claude reads. Merge
-[`settings.example.json`](settings.example.json) into your project's `.claude/settings.json` and
-put your checkout's path in it.
+adds the triggered instructions to what Claude reads.
 
 When Claude adds a `shell=True` line to `src/run.py`, the hook hands it this:
 

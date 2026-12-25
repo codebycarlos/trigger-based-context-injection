@@ -1,0 +1,12 @@
+{
+  "name": "trigger-based-context-injection",
+  "owner": { "name": "Carlos Vieira" },
+  "description": "The Claude Code plugin for trigger-based context injection.",
+  "plugins": [
+    {
+      "name": "trigger-based-context-injection",
+      "source": "./integrations/claude-code",
+      "description": "Gives Claude only the written instructions that your change triggers."
+    }
+  ]
+}

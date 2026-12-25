@@ -60,7 +60,7 @@ A pipe hides a failed `git diff`, which then looks like an empty diff, so script
 
 [`integrations/`](../integrations/) has a Git pre-commit hook, which blocks a commit when an
 instruction has a mistake, and an example GitHub Actions workflow. For Claude Code there is also
-[a hook and a skill](../integrations/claude-code/).
+[a plugin](../integrations/claude-code/).
 
 ## How triggers work
 

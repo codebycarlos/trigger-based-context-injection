@@ -4,11 +4,9 @@
 It diffs the edited file against HEAD, runs `trigger-based-context-injection check` on that diff and
 returns the matching instructions as extra context. It never blocks a tool call.
 
-To install, merge settings.example.json (beside this file) into your project's
-.claude/settings.json and replace /path/to/trigger-based-context-injection with this checkout's path.
+The plugin's hooks.json runs it. It uses the `trigger-based-context-injection` command on your PATH.
 Environment variables:
-  TRIGGER_BASED_CONTEXT_INJECTION_HOME   trigger-based-context-injection checkout to run
-                   (default: the checkout this file is in)
+  TRIGGER_BASED_CONTEXT_INJECTION_HOME   a checkout to run instead of the installed command
   TRIGGER_BASED_CONTEXT_INJECTION_INSTRUCTIONS  instructions directory, relative to the repository root
                    (default: .instructions)
 """
@@ -17,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -77,11 +76,19 @@ def file_diff(root: Path, name: str) -> bytes:
     return result.stdout
 
 
+def tool() -> List[str]:
+    home = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_HOME")
+    if home:
+        return [sys.executable, "-c", BOOTSTRAP, home]
+    command = shutil.which("trigger-based-context-injection")
+    if not command:
+        raise RuntimeError("the trigger-based-context-injection command is not on your PATH")
+    return [command]
+
+
 def matched_instructions(root: Path, instructions: str, diff: bytes) -> List[Dict[str, Any]]:
-    home = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_HOME") or str(Path(__file__).resolve().parents[2])
     result = subprocess.run(
-        [sys.executable, "-c", BOOTSTRAP, home,
-         "check", "--instructions", instructions, "--format", "json", "--body"],
+        [*tool(), "check", "--instructions", instructions, "--format", "json", "--body"],
         cwd=root,
         input=diff,
         capture_output=True,

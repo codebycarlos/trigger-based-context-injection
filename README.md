@@ -104,7 +104,7 @@ If an instruction applies to every change, use `always: true` instead of trigger
 
 - [Guide](docs/guide.md): every command, trigger and the linter (which checks your instructions for
   mistakes).
-- [Claude Code](integrations/claude-code/): the one ready-made AI integration so far. Any tool that
+- [Claude Code plugin](integrations/claude-code/): the one ready-made AI integration so far. Any tool that
   reads text can use the output.
 - [Pre-commit hook](integrations/pre-commit/) and [CI example](integrations/ci/): run it on every
   commit or pull request.
