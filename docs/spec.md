@@ -1,0 +1,191 @@
+# rulematch specification
+
+rulematch answers "which of these written rules apply to this diff, and why". It matches
+file path globs and regular expressions over changed lines, and its linter rejects weak
+triggers. It uses the Python 3.9+ standard library only, calls no model and runs no network
+or subprocess code.
+
+## What already exists
+
+This comes from a short search of docs and search summaries. Nothing was run, so treat it
+as unverified, and check the first three rows by hand before publishing.
+
+| Tool | What it covers |
+|---|---|
+| [Continue rules](https://docs.continue.dev/customize/deep-dives/rules) | Markdown rules with path globs and a content `regex`, matched on files in context, not diff lines |
+| [RuleMule](https://github.com/hjanuschka/rulemule) | Reportedly globs, regex pre-filters and added-line matching inside an LLM or shell pipeline; private preview |
+| [agent-rules](https://github.com/Casa/agent-rules) | Reportedly selects markdown rules for a diff by glob; the page returned 404 |
+| [Hookify](https://github.com/anthropics/claude-code/blob/main/plugins/hookify/README.md) | Markdown rules with regexes on paths and newly written text, at edit time |
+| [Danger JS](https://github.com/danger/danger-js) | Path and added-line checks, each written as code |
+| [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules) | Tests matching and non-matching examples for its code-analysis rules |
+| [pre-commit](https://pre-commit.com/) | `check-hooks-apply` and `check-useless-excludes` catch dead triggers |
+| Claude Code, Cursor, Copilot, Cline | Path-scoped instruction files |
+| CodeRabbit, Greptile | Path-scoped review instructions inside their own review product |
+
+**Why it is still worth having.** Matching by path and content is not new, and we do not
+claim it. The search found no tool that combines a standalone, deterministic, model-free
+answer for a diff, an explanation of why each rule applied, and rejection of triggers that
+are too broad, too narrow or untested. That is the pitch, with the linter first. The
+search does not show that no such tool exists.
+
+## Rule files
+
+One markdown file per rule in a rules directory (default `.rules/`, searched
+recursively). The id is the path under that directory without its extension.
+
+```markdown
+---
+description: Pass subprocess arguments as a list
+paths: ['src/**/*.py']
+exclude: ['src/vendor/**']
+added: ['\bsubprocess\.\w+\(.*shell=True']
+unless: ['# shell-ok']
+match:
+  - 'src/a.py: subprocess.run(cmd, shell=True)'
+  - 'src/jobs/b.py: subprocess.call(x, shell=True)'
+skip:
+  - 'src/a.py: subprocess.run(["ls"])'
+---
+Pass arguments as a list.
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `description` | string | Shown in output |
+| `paths` | list of globs | File must match one; omitted means any path |
+| `exclude` | list of globs | File must match none |
+| `added`, `removed` | list of regexes | Changed-line patterns |
+| `unless` | list of regexes | Cancels a hit on a line it also matches |
+| `always` | boolean | Applies to any non-empty diff; excludes all five trigger keys above |
+| `match`, `skip` | list of examples | Must apply, must not apply |
+| `allow` | list of `code: reason` | Silences `broad`, `narrow` or `untested` for this rule; a reason is required |
+
+### Frontmatter subset
+
+`key: value` with a string or `true`/`false`; inline lists `[a, b]`; block lists of
+`- item`; `#` comment lines. Single-quoted strings are literal (`''` means `'`), so regex
+backslashes survive. Double-quoted strings take JSON escapes. Unknown keys, duplicate keys
+and any other syntax are errors, and an unknown key suggests the closest known one.
+
+## Matching
+
+- A rule applies when **one file** passes the path test and, if the rule has `added` or
+  `removed`, has a changed line that hits. Conditions never combine across files.
+- List entries are alternatives. `added` and `removed` are alternatives to each other.
+- Patterns are Python `re.search` over one changed line without its `+` or `-`. Context
+  lines never match. Multi-line constructs are not supported.
+- Without patterns, any change to a matching path applies, including delete, rename,
+  binary and mode-only changes. Renames and copies test the old and new paths; either
+  may qualify, and `exclude` is tested against the same path.
+
+### Globs
+
+Repository-root anchored, case-sensitive, matched against `/`-separated paths. `*` and `?`
+stay within one segment. `**/` spans zero or more directories and a trailing `/**` matches
+everything below. `{a,b}` expands to alternatives. Every other character, including `[`,
+is literal. Dot files get no special treatment.
+
+## Importing path-only rule formats
+
+Existing instruction files load as path-only rules, so a team can ask "which of these
+apply" without rewriting them. Detection is by file name.
+
+| Format | Files | Path key | Becomes `always` when |
+|---|---|---|---|
+| Claude Code | `.md` under a `.claude/rules` directory | `paths` | `paths` is absent |
+| Cursor | `*.mdc` | `globs` (list or comma-separated, often unquoted) | `alwaysApply: true` |
+| Copilot | `*.instructions.md` | `applyTo` (comma-separated) | `applyTo` is `**` |
+
+- Foreign frontmatter is read leniently: other keys are ignored and unquoted values allowed.
+- A Cursor rule with neither `globs` nor `alwaysApply: true` is chosen by a model or by
+  hand, so it is listed under `skipped`, as is a Copilot file with no `applyTo`.
+- A Cursor or Copilot glob with no `/` is treated as `**/<glob>`; a Claude Code one stays
+  root-anchored. The Cursor and Copilot choice is our assumption and is not verified
+  against their implementations. `[...]` classes stay literal in every format.
+- Imported rules have no examples, so `untested` does not apply to them.
+- Continue's `regex` is not imported: it tests whole-file content, not changed lines.
+
+## Linter
+
+| Code | Reported when |
+|---|---|
+| `invalid` | Bad frontmatter, key, glob or regex, or no trigger and not `always` |
+| `broad` | A catch-all glob (`**`, `**/*`, `*/**`) with no patterns; or a pattern that matches an empty line or over 20% of a built-in corpus of ordinary code lines |
+| `narrow` | A `paths` entry that no `match` example satisfies, or an `added`/`removed` pattern that hits no `match` example |
+| `untested` | Fewer than two distinct `match` examples or no `skip` example (`always` and imported rules are exempt) |
+| `failed` | A `match` example does not apply, or a `skip` example does |
+
+`invalid` and `failed` cannot be allowed. "Narrow" means unexercised by the examples, not
+measured against a repository. These checks are heuristics.
+
+A rule that is `invalid` cannot be matched and is reported in `findings`. A rule with any
+other finding **still matches**: a lint failure never makes a rule silently disappear.
+
+### Examples
+
+`path: line` is an added line. `path: -line` is a removed line. A leading `+` marks an
+added line whose text starts with `-` or `+`. One space after the colon is a separator and
+is not part of the line. A bare path is a change with no lines, for path-only rules.
+
+## Command line
+
+```
+rulematch check   [--rules DIR] [--diff FILE] [--format json|text] [--body]
+rulematch lint    [--rules DIR] [--format json|text]
+rulematch explain RULE_ID [--rules DIR] [--diff FILE]
+```
+
+The diff is read from stdin unless `--diff` names a file, for example
+`git diff main... | python3 -m rulematch check`. `--rules` may repeat. `check` also lints.
+`--body` adds rule text to the output. `explain` shows each condition per file and which
+failed first.
+
+Exit codes: 0 no findings (with or without matches), 1 any finding, 2 bad usage, unreadable
+or malformed input, or a missing or empty rules directory. An empty diff is valid and
+matches nothing.
+
+## Output
+
+```json
+{"version": 1,
+ "matched": [{"id": "no-shell-true", "file": ".rules/no-shell-true.md",
+   "description": "Pass subprocess arguments as a list",
+   "why": [{"path": "src/run.py", "glob": "src/**/*.py", "side": "added", "line": 12,
+            "pattern": "\\bsubprocess\\.\\w+\\(.*shell=True",
+            "text": "subprocess.run(c, shell=True)"}],
+   "total": 1}],
+ "findings": [{"id": "everything", "file": ".rules/everything.md",
+   "code": "broad", "detail": "glob **"}],
+ "skipped": []}
+```
+
+A path-only hit has `null` for `side`, `line`, `pattern` and `text`; an `always` rule has an
+empty `why`. `why` holds at most five hits per rule and `total` counts all of them. Line
+numbers come from the new file for additions and the old file for removals. Rules are
+sorted by id and hits by path, line and side. Fields are only added within a version.
+
+## Modules
+
+| Module | Owns |
+|---|---|
+| `rulematch/rules.py` | Rule files, frontmatter, imports, globs, examples |
+| `rulematch/diff.py` | Unified diff parsing |
+| `rulematch/match.py` | The one evaluator used by check, explain and example tests; no I/O |
+| `rulematch/lint.py` | Findings and the line corpus |
+| `rulematch/cli.py` | Arguments, I/O, rendering, exit codes |
+
+Dependencies point one way: `rules` and `diff` import no sibling, `match` imports both,
+`lint` imports those three, `cli` imports all.
+
+The diff parser counts hunk lines, so changed text starting `++` is not read as a header.
+It decodes Git's quoted paths and rejects combined (merge) diffs.
+
+## Limits, to repeat in the README
+
+Patterns are line-based. Python `re` has no timeout, so trust rule files as you trust code.
+
+## Later, not in the first version
+
+Breadth measured against Git history, globs checked against tracked files, `--base REF`,
+path-only matching for edit hooks, a `new` command, pre-commit hooks, CI annotations,
+`pyproject.toml` and an MIT licence file.
