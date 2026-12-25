@@ -1,17 +1,25 @@
 # Trigger-based context injection
 
-**Only give an AI model the instructions that matter for the change you just made.**
+**This is a technique for giving an AI model only the instructions that matter for the change you
+just made.** The technique is the main thing here, and you can build it into your own tools. The
+command in this repo is one small example of it.
 
-If you hand a model all of your instructions at once, it can miss the one your change actually needs.
-Here you write each instruction once and say when it applies. Regular code (not the model) then looks at
-your changes and picks the instructions that match. That's all "trigger-based context injection" means.
+It works like this:
+
+1. You write each instruction once and say when it applies. That condition is the "trigger".
+2. Something changes, for example you edit a file.
+3. Regular code (not the model) checks the change against every trigger.
+4. Only the instructions whose triggers match get added to what the model reads (its "context").
+
+Why bother? If you hand a model all of your instructions at once, it can miss the one your change
+actually needs.
 
 Say you want a rollback plan (how to undo it) any time someone drops a database column. You write
 that instruction once, along with the words to look out for, e.g. `DROP COLUMN`. A change to a `.sql`
 file adds those words, so the instruction gets picked. A change that doesn't add them, like fixing a
 typo on another line, leaves it out.
 
-This repo explains the idea and comes with a small command-line tool that does it for one case:
+This repo explains the technique and comes with a small command-line tool that does it for one case:
 changes to text files you keep in git. It doesn't call a model and it doesn't plug into chat apps.
 
 ![A change that drops a database column triggers three of five instructions, and only those three reach the model](docs/images/how-it-works.svg)
