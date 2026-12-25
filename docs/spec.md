@@ -182,10 +182,12 @@ It decodes Git's quoted paths and rejects combined (merge) diffs.
 
 ## Limits, to repeat in the README
 
-Patterns are line-based. Python `re` has no timeout, so trust rule files as you trust code.
+Patterns are line-based. Python `re` has no timeout, so each search runs under a CPU-time
+limit on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are
+refused, which misses some slow patterns. Either case is an error with exit code 2, never a
+silent non-match. Trust rule files as you trust code.
 
 ## Later, not in the first version
 
 Breadth measured against Git history, globs checked against tracked files, `--base REF`,
-path-only matching for edit hooks, a `new` command, pre-commit hooks, CI annotations,
-`pyproject.toml` and an MIT licence file.
+path-only matching for edit hooks, a `new` command and CI annotations.

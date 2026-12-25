@@ -1,0 +1,45 @@
+# Example GitHub Actions workflow, inactive where it is.
+# To use it:
+#   - copy it to .github/workflows/rulematch.yml beside your rules
+#   - vendor the package at tools/rulematch/rulematch/
+#
+# The pull request supplies both rules and tool: advice, not a security control.
+name: rulematch
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rulematch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the merge base is needed for base...head
+          persist-credentials: false
+
+      - name: Which rules apply to this pull request
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PYTHONPATH: tools/rulematch
+        run: |
+          git diff --no-color --no-ext-diff --find-renames \
+            "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pr.diff"
+
+          status=0
+          python3 -m rulematch check --diff "$RUNNER_TEMP/pr.diff" \
+            > "$RUNNER_TEMP/report.txt" || status=$?
+
+          cat "$RUNNER_TEMP/report.txt"
+          # Indented, so rule text is shown as is and not rendered as markdown.
+          { echo "### rulematch"; echo; sed 's/^/    /' "$RUNNER_TEMP/report.txt"; } \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          # 1 means a lint finding, 2 means the check could not run.
+          exit "$status"

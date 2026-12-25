@@ -2,8 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
+
+_HUNK = re.compile(r"@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@")
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+_ESCAPE = re.compile(rb"\\([0-3][0-7]{2}|.)", re.DOTALL)
+_ESCAPES = {
+    b"a": b"\a", b"b": b"\b", b"f": b"\f", b"n": b"\n", b"r": b"\r",
+    b"t": b"\t", b"v": b"\v", b"\\": b"\\", b'"': b'"',
+}
+# Old and new prefixes Git writes by default, with mnemonicPrefix, and with -R.
+_PREFIXES = {("a/", "b/")}
+for _old, _new in (("a", "b"), ("i", "w"), ("c", "w"), ("c", "i"), ("o", "w"), ("1", "2")):
+    _PREFIXES |= {(_old + "/", _new + "/"), (_new + "/", _old + "/")}
+_DEV_NULL = "/dev/null"
 
 
 class DiffError(ValueError):
@@ -27,12 +41,138 @@ class FileChange:
     @property
     def paths(self) -> Tuple[str, ...]:
         """Distinct paths, new path first."""
-        raise NotImplementedError
+        found = (self.new_path, self.old_path)
+        return tuple(dict.fromkeys(p for p in found if p is not None))
 
 
 def decode_path(token: str) -> str:
     """Decode a path as Git writes it, including C-style quoting."""
-    raise NotImplementedError
+    if not token.startswith('"'):
+        return token
+    if not _QUOTED.fullmatch(token):
+        raise DiffError(f"badly quoted path: {token}")
+
+    def unescape(found: "re.Match[bytes]") -> bytes:
+        code = found.group(1)
+        if len(code) == 3:
+            return bytes([int(code, 8)])
+        if code not in _ESCAPES:
+            raise DiffError(f"unknown escape in path: {token}")
+        return _ESCAPES[code]
+
+    raw = token[1:-1].encode("utf-8", "surrogateescape")
+    # Octal escapes are bytes, so decode only after all of them are replaced.
+    return _ESCAPE.sub(unescape, raw).decode("utf-8", "replace")
+
+
+def _header_path(value: str) -> str:
+    """The path on a `---` or `+++` line, without any tab-separated timestamp."""
+    quoted = _QUOTED.match(value)
+    return decode_path(quoted.group() if quoted else value.split("\t", 1)[0])
+
+
+def _strip_prefixes(old: str, new: str) -> Tuple[Optional[str], Optional[str]]:
+    """Remove the a/ and b/ style prefixes; /dev/null becomes None."""
+    for old_prefix, new_prefix in _PREFIXES:
+        if (old == _DEV_NULL or old.startswith(old_prefix)) and (
+            new == _DEV_NULL or new.startswith(new_prefix)
+        ):
+            return (
+                None if old == _DEV_NULL else old[len(old_prefix):],
+                None if new == _DEV_NULL else new[len(new_prefix):],
+            )
+    return (None if old == _DEV_NULL else old, None if new == _DEV_NULL else new)
+
+
+def _git_line_paths(rest: str) -> Tuple[Optional[str], Optional[str]]:
+    """Paths from a `diff --git` line, or (None, None) if they are ambiguous."""
+    quoted = _QUOTED.match(rest)
+    if quoted:
+        old, new = quoted.group(), rest[quoted.end() + 1:]
+    elif rest.endswith('"') and ' "' in rest:
+        old, _, tail = rest.partition(' "')
+        new = '"' + tail
+    else:
+        # Unquoted paths may hold spaces. An unrenamed file repeats its name,
+        # so the separating space is exactly in the middle.
+        middle = len(rest) // 2
+        if len(rest) % 2 and rest[middle] == " ":
+            old, new = rest[:middle], rest[middle + 1:]
+            stripped = _strip_prefixes(old, new)
+            if stripped[0] == stripped[1]:
+                return stripped
+        if rest.count(" ") == 1:
+            old, new = rest.split(" ")
+        elif rest.startswith("a/") and rest.count(" b/") == 1:
+            old, _, tail = rest.partition(" b/")
+            new = "b/" + tail
+        else:
+            return (None, None)
+    return _strip_prefixes(decode_path(old), decode_path(new))
+
+
+class _File:
+    """One file section while it is being read."""
+
+    def __init__(self, git: bool, old: Optional[str] = None, new: Optional[str] = None):
+        self.git = git
+        self.old = old
+        self.new = new
+        self.lines: List[Line] = []
+        self.binary = False
+        self.added_file = False
+        self.deleted_file = False
+        self.described = False  # saw anything beyond the `diff --git` line
+        self.named = False  # saw `---` and `+++`
+        self.hunks = 0
+
+    def finish(self) -> FileChange:
+        old = None if self.added_file else self.old
+        new = None if self.deleted_file else self.new
+        if old is None and new is None:
+            raise DiffError("cannot tell which file a section changes")
+        if self.git and not self.described:
+            raise DiffError(f"nothing follows the header for {new or old}")
+        if self.named and not self.hunks:
+            raise DiffError(f"no hunks for {new or old}")
+        return FileChange(old, new, tuple(self.lines), self.binary)
+
+
+def _read_hunk(rows: List[str], index: int, current: _File) -> int:
+    """Read the hunk whose header is rows[index]; return the next unread index."""
+    header = _HUNK.match(rows[index])
+    if not header:
+        raise DiffError(f"bad hunk header on line {index + 1}")
+    old_number, new_number = int(header.group(1)), int(header.group(3))
+    old_left = 1 if header.group(2) is None else int(header.group(2))
+    new_left = 1 if header.group(4) is None else int(header.group(4))
+    index += 1
+    # Counting lines means content such as "++x" or "-- x" is never a header.
+    while old_left or new_left:
+        if index == len(rows):
+            raise DiffError("the diff ends in the middle of a hunk")
+        row = rows[index]
+        marker = row[:1] or " "  # some tools strip the space from blank context
+        if marker == "+" and new_left:
+            current.lines.append(Line("added", new_number, row[1:]))
+            new_number += 1
+            new_left -= 1
+        elif marker == "-" and old_left:
+            current.lines.append(Line("removed", old_number, row[1:]))
+            old_number += 1
+            old_left -= 1
+        elif marker == " " and old_left and new_left:
+            old_number += 1
+            new_number += 1
+            old_left -= 1
+            new_left -= 1
+        elif marker != "\\":
+            raise DiffError(f"unexpected hunk line {index + 1}")
+        index += 1
+    while index < len(rows) and rows[index].startswith("\\"):
+        index += 1
+    current.hunks += 1
+    return index
 
 
 def parse_diff(text: str) -> Tuple[FileChange, ...]:
@@ -40,4 +180,88 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
 
     Raises DiffError for malformed hunks, combined diffs or non-diff input.
     """
-    raise NotImplementedError
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    if not text.strip():
+        return ()
+    # Not splitlines(): form feeds and U+2028 are ordinary content.
+    rows = [row[:-1] if row.endswith("\r") else row for row in text.split("\n")]
+    if rows[-1] == "":
+        rows.pop()
+
+    changes: List[FileChange] = []
+    current: Optional[_File] = None
+
+    def close() -> None:
+        nonlocal current
+        if current is not None:
+            changes.append(current.finish())
+            current = None
+
+    index = 0
+    while index < len(rows):
+        row = rows[index]
+        following = rows[index + 1] if index + 1 < len(rows) else ""
+        if row.startswith(("diff --cc ", "diff --combined ", "@@@ ")):
+            raise DiffError("combined (merge) diffs are not supported")
+        if row.startswith("diff --git "):
+            close()
+            current = _File(True, *_git_line_paths(row[len("diff --git "):]))
+        elif row.startswith("--- ") and following.startswith("+++ "):
+            third = rows[index + 2] if index + 2 < len(rows) else ""
+            opens_git = current is not None and current.git and not current.named
+            if opens_git or third.startswith("@@"):
+                if not opens_git:
+                    close()
+                    current = _File(False)
+                current.old, current.new = _strip_prefixes(
+                    _header_path(row[4:]), _header_path(following[4:])
+                )
+                current.named = current.described = True
+                index += 2
+                continue
+        elif row.startswith("@@"):
+            if current is None or not current.named:
+                raise DiffError(f"hunk without file headers on line {index + 1}")
+            index = _read_hunk(rows, index, current)
+            continue
+        elif row.startswith("Binary files ") and row.endswith(" differ"):
+            if current is None or not current.git:
+                close()
+                names = row[len("Binary files "):-len(" differ")]
+                old, _, new = names.partition(" and ")
+                current = _File(False, *_strip_prefixes(decode_path(old), decode_path(new)))
+            current.binary = current.described = True
+        elif current is None:
+            pass  # commit messages, diffstats and the like
+        elif current.hunks:
+            if row.startswith(("+", "-", " ")) and row not in ("-- ", "--"):
+                raise DiffError(f"more lines than the hunk header counts, line {index + 1}")
+            close()
+        elif row == "GIT binary patch":
+            current.binary = current.described = True
+            # Base85 data can start with any marker; skip to the next file.
+            while index + 1 < len(rows) and not rows[index + 1].startswith("diff --"):
+                index += 1
+            close()
+        elif row.startswith(("rename from ", "copy from ")):
+            current.old = decode_path(row.split(" from ", 1)[1])
+            current.described = True
+        elif row.startswith(("rename to ", "copy to ")):
+            current.new = decode_path(row.split(" to ", 1)[1])
+            current.described = True
+        elif row.startswith("new file mode "):
+            current.added_file = current.described = True
+        elif row.startswith("deleted file mode "):
+            current.deleted_file = current.described = True
+        elif row.startswith(
+            ("index ", "old mode ", "new mode ", "similarity index ", "dissimilarity index ")
+        ):
+            current.described = True
+        else:
+            close()
+        index += 1
+    close()
+    if not changes:
+        raise DiffError("no file changes found; is this a unified diff?")
+    return tuple(changes)

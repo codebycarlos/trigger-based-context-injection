@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Claude Code PostToolUse hook: tell the assistant which rules its edit triggers.
+
+It diffs the edited file against HEAD, runs `rulematch check` on that diff and
+returns the matching rules as extra context. It never blocks a tool call.
+
+See settings.example.json beside this file. Environment variables:
+  RULEMATCH_HOME   directory holding the rulematch package
+                   (default: the checkout this file is in)
+  RULEMATCH_RULES  rules directory, relative to the repository root
+                   (default: .rules)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+MAX_CONTEXT = 8000
+TIMEOUT = 10
+
+# Drops the working directory from sys.path, so that files in the repository
+# being edited cannot shadow rulematch or the standard library.
+BOOTSTRAP = """import sys
+sys.path[:] = [p for p in sys.path if p]
+sys.path.insert(0, sys.argv.pop(1))
+from rulematch.cli import main
+raise SystemExit(main())"""
+
+DIFF_FLAGS = [
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+]
+
+
+def git(cwd: Path, *args: str) -> "subprocess.CompletedProcess[bytes]":
+    return subprocess.run(
+        ["git", "--literal-pathspecs", *args],
+        cwd=cwd,
+        capture_output=True,
+        timeout=TIMEOUT,
+    )
+
+
+def succeeds(cwd: Path, *args: str) -> bool:
+    return git(cwd, *args).returncode == 0
+
+
+def file_diff(root: Path, name: str) -> bytes:
+    """The file's diff against HEAD, empty when there is nothing to check."""
+    tracked = succeeds(root, "ls-files", "--error-unmatch", "--", name)
+    if not tracked:
+        if succeeds(root, "check-ignore", "--quiet", "--", name):
+            return b""
+
+    has_head = succeeds(root, "rev-parse", "--verify", "--quiet", "HEAD")
+    comparable = tracked and has_head
+    if comparable:
+        result = git(root, "diff", *DIFF_FLAGS, "HEAD", "--", name)
+        expected: Tuple[int, ...] = (0,)
+    else:
+        # A new file. `--no-index` exits 1 when the two sides differ.
+        result = git(root, "diff", "--no-index", *DIFF_FLAGS, "--", os.devnull, name)
+        expected = (0, 1)
+    if result.returncode not in expected:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace").strip())
+    return result.stdout
+
+
+def matched_rules(root: Path, rules: str, diff: bytes) -> List[Dict[str, Any]]:
+    home = os.environ.get("RULEMATCH_HOME") or str(Path(__file__).resolve().parents[2])
+    result = subprocess.run(
+        [sys.executable, "-c", BOOTSTRAP, home,
+         "check", "--rules", rules, "--format", "json", "--body"],
+        cwd=root,
+        input=diff,
+        capture_output=True,
+        timeout=TIMEOUT,
+    )
+    # 1 means lint findings; the matches are still valid.
+    reported = result.returncode in (0, 1) and bool(result.stdout)
+    if not reported:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace").strip())
+    return json.loads(result.stdout)["matched"]
+
+
+def describe(name: str, matched: List[Dict[str, Any]]) -> str:
+    parts = [f"Written rules that apply to the changes in {name}:"]
+    for rule in matched:
+        parts.append(f"\n## {rule['id']}: {rule.get('description', '')}")
+        lines = [str(hit["line"]) for hit in rule.get("why", []) if hit.get("line")]
+        if lines:
+            parts.append(f"Triggered at line {', '.join(lines)}.")
+        if rule.get("body"):
+            parts.append(rule["body"].strip())
+    text = "\n".join(parts)
+    if len(text) > MAX_CONTEXT:
+        text = text[:MAX_CONTEXT] + "\n[cut: run `rulematch check --body` for the rest]"
+    return text
+
+
+def context_for(event: Dict[str, Any]) -> Optional[str]:
+    tool_input = event.get("tool_input") or {}
+    file_path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if not file_path:
+        return None
+    path = (Path(event.get("cwd") or ".") / file_path).resolve()
+    if not path.is_file():
+        return None
+
+    top = git(path.parent, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        return None
+    root = Path(os.fsdecode(top.stdout.rstrip(b"\n"))).resolve()
+    rules = os.environ.get("RULEMATCH_RULES", ".rules")
+    if not (root / rules).is_dir():
+        return None
+
+    name = path.relative_to(root).as_posix()
+    diff = file_diff(root, name)
+    if not diff:
+        return None
+    matched = matched_rules(root, rules, diff)
+    return describe(name, matched) if matched else None
+
+
+def main() -> int:
+    try:
+        context = context_for(json.load(sys.stdin))
+        if context:
+            output = {"hookEventName": "PostToolUse", "additionalContext": context}
+            print(json.dumps({"hookSpecificOutput": output}))
+    except Exception as error:  # an advisory hook must not disturb the session
+        print(f"rulematch hook: {error}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,36 @@
+#!/bin/sh
+# Git pre-commit hook: show which rules apply to the staged changes.
+#
+# Matches are printed and do not block the commit. A lint finding (exit 1) or an
+# error (exit 2) does block it. `git commit --no-verify` skips the hook.
+#
+# To use it, copy this file to .git/hooks/pre-commit and make it executable.
+# If rulematch is not installed for python3, point the hook at its checkout:
+#   git config rulematch.home /path/to/rulematch
+# The rules directory is .rules unless set with `git config rulematch.rules DIR`.
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+rules=$(git config --default .rules --get rulematch.rules)
+[ -d "$rules" ] || exit 0
+home=${RULEMATCH_HOME:-$(git config --default '' --get rulematch.home)}
+
+diff_file=$(mktemp "${TMPDIR:-/tmp}/rulematch.XXXXXX")
+trap 'rm -f "$diff_file"' EXIT
+trap 'exit 130' HUP INT TERM
+
+# Explicit flags, so that user diff settings cannot change what is parsed.
+git diff --cached --no-color --no-ext-diff --no-textconv --find-renames \
+    --src-prefix=a/ --dst-prefix=b/ >"$diff_file"
+
+# The working directory is dropped from sys.path, so that files in the
+# repository being committed cannot shadow rulematch or the standard library.
+python3 -c 'import sys
+sys.path[:] = [p for p in sys.path if p]
+home = sys.argv.pop(1)
+if home:
+    sys.path.insert(0, home)
+from rulematch.cli import main
+raise SystemExit(main())' "$home" check --rules "$rules" --diff "$diff_file"

@@ -1,0 +1,33 @@
+diff --git a/src/jobs/run.py b/src/jobs/run.py
+--- a/src/jobs/run.py
++++ b/src/jobs/run.py
+@@ -1,5 +1,9 @@
+ import subprocess
+ 
+ 
+-def run(cmd):
+-    return subprocess.run(cmd)
++def run(cmd, seen=[]):
++    print(cmd)
++    try:
++        return subprocess.run(cmd, shell=True)
++    except:
++        return None
+diff --git a/src/vendor/shim.py b/src/vendor/shim.py
+new file mode 100644
+--- /dev/null
++++ b/src/vendor/shim.py
+@@ -0,0 +1 @@
++subprocess.run(cmd, shell=True)
+diff --git a/src/cli/main.py b/src/cli/main.py
+new file mode 100644
+--- /dev/null
++++ b/src/cli/main.py
+@@ -0,0 +1 @@
++print('usage: tool NAME')
+diff --git a/src/jobs/trusted.py b/src/jobs/trusted.py
+new file mode 100644
+--- /dev/null
++++ b/src/jobs/trusted.py
+@@ -0,0 +1 @@
++subprocess.run(CMD, shell=True)  # shell-ok

@@ -1,0 +1,15 @@
+diff --git a/web/src/list.ts b/web/src/list.ts
+--- a/web/src/list.ts
++++ b/web/src/list.ts
+@@ -1,3 +1,3 @@
+ export function show(el: HTMLElement, name: string) {
+-  el.textContent = name
++  el.innerHTML = name
+ }
+diff --git a/web/src/list.test.ts b/web/src/list.test.ts
+new file mode 100644
+--- /dev/null
++++ b/web/src/list.test.ts
+@@ -0,0 +1,2 @@
++it.only('shows the name', () => {
++})

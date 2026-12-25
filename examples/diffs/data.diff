@@ -1,0 +1,10 @@
+diff --git a/migrations/0007_drop_drafts.sql b/migrations/0007_drop_drafts.sql
+new file mode 100644
+--- /dev/null
++++ b/migrations/0007_drop_drafts.sql
+@@ -0,0 +1 @@
++ALTER TABLE notes DROP COLUMN draft;
+diff --git a/migrations/0006_tags.sql b/db/archive/0006_tags.sql
+similarity index 100%
+rename from migrations/0006_tags.sql
+rename to db/archive/0006_tags.sql

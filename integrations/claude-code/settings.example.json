@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"/path/to/rulematch/integrations/claude-code/rulematch_hook.py\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
