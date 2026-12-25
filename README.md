@@ -1,36 +1,37 @@
 # Trigger-based context injection
 
-Put the right notes in front of an AI assistant because of what changed, not because it
-thought to look.
+Give an AI model the right notes because of what is happening, not because it thought to look.
 
 ## The problem
 
-Teams write down conventions and hard-won warnings for their AI tools. Getting them to the
+People write down instructions, warnings and know-how for AI models. Getting them to the
 model usually goes one of two ways:
 
-- **Load everything.** It fills the context window with notes about code you are not touching,
-  and the model can easily ignore the one it needed.
-- **Fetch on demand.** The model decides what to read, or file paths decide. A model does not
-  look up a warning it does not know it needs, and a path cannot tell a `DROP COLUMN` from a
-  comment edit.
+- **Load everything.** The context window fills with notes about things that are not
+  happening, and the model can easily ignore the one it needed.
+- **Fetch on demand.** The model decides what to read. It does not look up a warning it does
+  not know it needs.
 
 ## The technique
 
-Each note carries its own triggers: file paths, plus patterns for added or removed lines.
-The tool reads a diff and returns only the notes it triggers, each with the reason. No model
-is involved in choosing, so the same diff always gets the same notes.
+Each note states its own triggers: conditions on the input in front of the model. Before the
+model sees that input, plain code checks the triggers and adds only the notes that match,
+each with the reason. The model has no say in the choice, so the same input always gets the
+same notes.
 
-```mermaid
-flowchart LR
-    diff["A diff<br/>adds DROP COLUMN<br/>in migrations/"] --> match{"Which triggers<br/>match?"}
-    match -->|yes| a["destructive-sql"]
-    match -->|yes| b["migration-review"]
-    match -->|always| c["describe-the-change"]
-    match -.->|no| d["no-print, no-inner-html<br/>and the other topics"]
-    a --> context["Context:<br/>only these three"]
-    b --> context
-    c --> context
-```
+![A change that drops a database column triggers three of five notes, and only those three reach the model](docs/images/how-it-works.svg)
+
+The input can be anything you can write a condition against: a code change, a message, a
+document, a tool call.
+
+## What this tool covers
+
+This is an implementation for changes to text files. Its input is a diff, and its triggers
+are file paths and patterns for added or removed lines.
+
+Code review is the obvious use: a change that adds `DROP COLUMN` in `migrations/` brings in
+the note about rollback plans, and a comment edit does not. It works the same way on any text
+kept in git, such as configuration, infrastructure or documentation.
 
 ## Quick start
 
@@ -82,8 +83,8 @@ Write down how to restore what is dropped.
 
 - It is text matching, one line at a time. It can return an irrelevant note or miss a relevant
   one.
-- It needs a diff. Nothing is triggered while you are only planning or asking questions, and
-  the Claude Code hook speaks after an edit, not before.
+- This tool needs a diff. It triggers nothing from a question or a plan, and its Claude Code
+  hook speaks after an edit, not before.
 - Someone has to write the triggers and keep them current.
 - We have not measured whether it makes an assistant follow the notes more often.
 
