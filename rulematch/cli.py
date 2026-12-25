@@ -132,9 +132,11 @@ def _hit_line(hit: Dict[str, Any]) -> str:
     line = "  " + where
     if reasons:
         line += "  (%s)" % ", ".join(reasons)
+    # Cleaned separately: a quoted path can hold a newline and forge output lines.
+    line = _clean(line)
     if hit["text"] is not None:
-        line += "\n      " + hit["text"].strip()
-    return "\n".join(_clean(part) for part in line.split("\n"))
+        line += "\n      " + _clean(hit["text"].strip())
+    return line
 
 
 def _finding_line(finding: Dict[str, Any]) -> str:

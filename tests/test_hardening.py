@@ -71,6 +71,41 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(self.broken(), ["a", "b"])
 
 
+class LinkedDirectoryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.top = Path(temporary.name).resolve()
+        (self.top / "real" / "rules").mkdir(parents=True)
+        (self.top / "real" / "rules" / "a.md").write_text(RULE)
+        (self.top / "project").mkdir()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.top / "project")
+
+    def test_linked_folder_is_refused(self):
+        Path(".rules").symlink_to(self.top / "real" / "rules")
+        for given in (".rules", ".rules/", "../project/.rules", self.top / "project" / ".rules"):
+            with self.assertRaisesRegex(RuleError, "symlink", msg=given):
+                load_rules([Path(given)])
+
+    def test_linked_parent_is_refused(self):
+        Path(".claude").symlink_to(self.top / "real")
+        with self.assertRaisesRegex(RuleError, "symlink"):
+            load_rules([Path(".claude/rules")])
+
+    def test_link_above_the_project_is_allowed(self):
+        (self.top / "alias").symlink_to(self.top / "real")
+        self.assertEqual(len(load_rules([self.top / "alias" / "rules"]).rules), 1)
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid(), "needs a non-root Unix user")
+    def test_unreadable_subfolder_is_an_error(self):
+        locked = self.top / "real" / "rules" / "locked"
+        locked.mkdir(mode=0)
+        self.addCleanup(locked.chmod, 0o700)
+        with self.assertRaisesRegex(RuleError, "cannot read"):
+            load_rules([self.top / "real" / "rules"])
+
+
 class SlowInputTests(unittest.TestCase):
     def test_glob_does_not_backtrack(self):
         self.assertFalse(compile_glob("*a" * 12 + "*b").matches("a" * 80))
@@ -116,6 +151,27 @@ class DiffTests(unittest.TestCase):
                 "@@ -1 +1 @@\n-a\n+b\n---\n f | 1 +\n\n"
                 "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n-- \n2.0\n\n") % ("1" * 40)
         self.assertEqual(self.paths(mail * 2), [("f", "f")] * 2)
+
+    def mail(self, message, patch, stat=True):
+        stat_block = "---\n f | 2 +-\n 1 file changed\n create mode 100644 f\n\n" if stat else "\n"
+        return "From %s Mon Sep 17 00:00:00 2001\nSubject: x\n\n%s\n%s%s-- \n2.0\n\n" % (
+            "1" * 40, message, stat_block, patch)
+
+    PATCH = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n"
+
+    def test_diff_git_line_quoted_in_a_message(self):
+        for stat in (True, False):
+            mail = self.mail("see:\ndiff --git a/evil b/evil\nquoted", self.PATCH, stat)
+            self.assertEqual(self.paths(mail), [("f", "f")], stat)
+
+    def test_whole_diff_quoted_in_a_message(self):
+        mail = self.mail(self.PATCH.replace("a/f", "a/evil").replace("b/f", "b/evil"), self.PATCH)
+        self.assertEqual(self.paths(mail), [("f", "f")])
+
+    def test_binary_patch_does_not_run_into_the_next_message(self):
+        binary = "diff --git a/i b/i\nindex 1..2 100644\nGIT binary patch\nliteral 1\nIc$@\n\n"
+        second = self.mail("diff --git a/evil b/evil\nindex 1..2\n", self.PATCH)
+        self.assertEqual(self.paths(self.mail("m", binary) + second), [("i", "i"), ("f", "f")])
 
 
 class WeakTriggerTests(unittest.TestCase):

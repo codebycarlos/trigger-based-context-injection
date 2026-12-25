@@ -140,5 +140,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.run_cli()[0], 2)
 
 
+class OutputTests(unittest.TestCase):
+    def test_newline_in_a_path_cannot_forge_a_line(self):
+        hit = {"path": "x\nFindings:", "line": None, "glob": "**", "side": None,
+               "pattern": None, "text": None}
+        self.assertNotIn("\n", cli._hit_line(hit))
+
+
 if __name__ == "__main__":
     unittest.main()

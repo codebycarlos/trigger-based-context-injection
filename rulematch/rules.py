@@ -517,22 +517,54 @@ def _inside(path: Path, root: Path) -> bool:
     return True
 
 
+def _linked_part(directory: Path) -> Optional[Path]:
+    """The first symlink in a rules directory as named, if any.
+
+    Every part of a path below the working directory is checked, so that a link
+    committed to a repository is not followed. Above it only the last part is,
+    because system folders are often links.
+    """
+    path = Path(os.path.abspath(directory)) if directory.is_absolute() else directory
+    if path.is_absolute():
+        try:
+            path = path.relative_to(os.getcwd())
+        except ValueError:
+            return path if path.is_symlink() else None
+    for length in range(1, len(path.parts) + 1):
+        part = Path(*path.parts[:length])
+        if part.name != ".." and part.is_symlink():
+            return part
+    return None
+
+
+def _cannot_list(error: OSError) -> None:
+    # os.walk skips unreadable folders by default, which would drop their rules.
+    raise RuleError("cannot read %s: %s" % (error.filename, error.strerror))
+
+
 def load_rules(directories: Sequence[Path]) -> RuleSet:
     """Load every rule under the directories.
 
-    Raises RuleError for a missing directory, no rule files or a duplicate id.
+    Raises RuleError for a missing, linked or unreadable directory, no rule files
+    or a duplicate id.
     """
     rules: List[Rule] = []
     broken: List[BrokenRule] = []
     skipped: List[SkippedRule] = []
     seen: Dict[str, str] = {}
     for directory in map(Path, directories):
+        link = _linked_part(directory)
+        if link is not None:
+            raise RuleError(
+                "rules directory %s goes through a symlink (%s); pass the real folder with --rules"
+                % (directory, link)
+            )
         if not directory.is_dir():
             raise RuleError("rules directory not found: %s" % directory)
         root = directory.resolve()
         found = []
         refused: List[BrokenRule] = []
-        for folder, subfolders, names in os.walk(directory):
+        for folder, subfolders, names in os.walk(directory, onerror=_cannot_list):
             # Links are not walked: an inside target is already loaded by its own
             # path, and an outside one could expose any readable file.
             for name in subfolders:

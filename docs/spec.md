@@ -89,6 +89,9 @@ holds at most 500 characters and 32 braces.
 A link inside a rules directory that resolves outside it is `invalid`, as is anything
 that is not a regular file.
 
+A rules directory that is itself a symlink, or is reached through one below the working
+directory, is refused with exit code 2, as is a folder that cannot be listed.
+
 ## Importing path-only rule formats
 
 Existing instruction files load as path-only rules, so a team can ask "which of these
@@ -182,8 +185,10 @@ Dependencies point one way: `rules` and `diff` import no sibling, `match` import
 `lint` imports those three, `cli` imports all.
 
 The diff parser counts hunk lines, so changed text starting `++` is not read as a header.
-In `git format-patch` output it skips each commit message up to `diff --git`, and it drops
-a byte order mark from a file's first line.
+In `git format-patch` output it skips each commit message. The diff starts at the first
+`diff --git` line that has a Git header after it and a diffstat before it, or, with no
+diffstat, just a Git header after it. So with `--no-stat`, a whole diff quoted in a message
+is still read. It drops a byte order mark from a file's first line.
 It decodes Git's quoted paths and rejects combined (merge) diffs.
 
 ## Limits, to repeat in the README

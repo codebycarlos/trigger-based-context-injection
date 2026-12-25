@@ -19,6 +19,13 @@ for _old, _new in (("a", "b"), ("i", "w"), ("c", "w"), ("c", "i"), ("o", "w"), (
     _PREFIXES |= {(_old + "/", _new + "/"), (_new + "/", _old + "/")}
 _DEV_NULL = "/dev/null"
 _MAIL = re.compile(r"From [0-9a-f]{40,64} ")  # starts a `git format-patch` message
+# What Git can write on the line after `diff --git`.
+_GIT_HEADERS = (
+    "index ", "new file mode ", "deleted file mode ", "old mode ", "similarity index ",
+    "dissimilarity index ", "rename from ", "copy from ", "--- ",
+)
+_STAT_TOTAL = re.compile(r" [0-9]+ files? changed")
+_STAT_SUMMARY = re.compile(r" (?:create mode|delete mode|mode change|rename|copy|rewrite) ")
 
 
 class DiffError(ValueError):
@@ -193,6 +200,33 @@ def _read_hunk(rows: List[str], index: int, current: _File) -> int:
     return index
 
 
+def _follows_diffstat(rows: List[str], index: int) -> bool:
+    index -= 1
+    while index >= 0 and (not rows[index] or _STAT_SUMMARY.match(rows[index])):
+        index -= 1
+    return index >= 0 and _STAT_TOTAL.match(rows[index]) is not None
+
+
+def _patch_start(rows: List[str], index: int) -> int:
+    """Where the diff begins in the mail message starting at rows[index].
+
+    The commit message may quote `diff --git` lines, or whole diffs. The real one
+    has a Git header after it and, unless `--no-stat` was used, a diffstat before
+    it. Returns the next message, or the end, if there is no diff.
+    """
+    first = None
+    index += 1
+    while index < len(rows) and not _MAIL.match(rows[index]):
+        following = rows[index + 1] if index + 1 < len(rows) else ""
+        if rows[index].startswith("diff --git ") and following.startswith(_GIT_HEADERS):
+            if _follows_diffstat(rows, index):
+                return index
+            if first is None:
+                first = index
+        index += 1
+    return index if first is None else first
+
+
 def parse_diff(text: str) -> Tuple[FileChange, ...]:
     """Parse a unified diff. Empty or blank input gives an empty tuple.
 
@@ -217,18 +251,13 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
             current = None
 
     index = 0
-    in_message = False
     while index < len(rows):
         row = rows[index]
         following = rows[index + 1] if index + 1 < len(rows) else ""
-        # A commit message may quote diff lines; only `diff --git` ends it.
         if _MAIL.match(row):
             close()
-            in_message = True
-        if in_message and not row.startswith("diff --git "):
-            index += 1
+            index = _patch_start(rows, index)
             continue
-        in_message = False
         if row.startswith(("diff --cc ", "diff --combined ", "@@@ ")):
             raise DiffError("combined (merge) diffs are not supported")
         if row.startswith("diff --git "):
@@ -275,7 +304,9 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
         elif row == "GIT binary patch":
             current.binary = current.described = True
             # Base85 data can start with any marker; skip to the next file.
-            while index + 1 < len(rows) and not rows[index + 1].startswith("diff --"):
+            while index + 1 < len(rows) and not (
+                rows[index + 1].startswith("diff --") or _MAIL.match(rows[index + 1])
+            ):
                 index += 1
             close()
         elif row.startswith(("rename from ", "copy from ")):
