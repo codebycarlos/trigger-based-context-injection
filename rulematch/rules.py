@@ -490,7 +490,8 @@ def _foreign_rule(
 
     globs = []
     for source in [] if always else sources:
-        if format != "claude" and "/" not in source:
+        # A leading "/" has a "/", so `/*.md` stays in the root in every format.
+        if "/" not in source:
             globs.append(Glob(source, compile_glob("**/" + source).alternatives))
         else:
             globs.append(compile_glob(source))

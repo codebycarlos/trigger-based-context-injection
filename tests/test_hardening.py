@@ -31,6 +31,12 @@ class ImportedGlobTests(unittest.TestCase):
             rule = parse_rule("---\n%s\n---\nb" % front, "r", "r", "claude")
             self.assertEqual([g.source for g in rule.paths], expected, front)
 
+    def test_claude_glob_without_a_slash_matches_at_any_depth(self):
+        rule = parse_rule("---\npaths: ['*.md']\n---\nb", "r", "r", "claude")
+        self.assertTrue(rule.paths[0].matches("docs/a.md"))
+        rule = parse_rule("---\npaths: ['/*.md']\n---\nb", "r", "r", "claude")
+        self.assertFalse(rule.paths[0].matches("docs/a.md"))
+
     def test_dot_slash(self):
         self.assertTrue(compile_glob("./src/**").matches("src/a.py"))
 

@@ -7,26 +7,23 @@ or subprocess code.
 
 ## What already exists
 
-This comes from a short search of docs and search summaries. Nothing was run, so treat it
-as unverified, and check the first three rows by hand before publishing.
+Checked against each project's public pages on 25 December 2026. Nothing was run.
 
-| Tool | What it covers |
+| Tool | What its pages say |
 |---|---|
-| [Continue rules](https://docs.continue.dev/customize/deep-dives/rules) | Markdown rules with path globs and a content `regex`, matched on files in context, not diff lines |
-| [RuleMule](https://github.com/hjanuschka/rulemule) | Reportedly globs, regex pre-filters and added-line matching inside an LLM or shell pipeline; private preview |
-| [agent-rules](https://github.com/Casa/agent-rules) | Reportedly selects markdown rules for a diff by glob; the page returned 404 |
-| [Hookify](https://github.com/anthropics/claude-code/blob/main/plugins/hookify/README.md) | Markdown rules with regexes on paths and newly written text, at edit time |
-| [Danger JS](https://github.com/danger/danger-js) | Path and added-line checks, each written as code |
-| [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules) | Tests matching and non-matching examples for its code-analysis rules |
+| [Continue rules](https://docs.continue.dev/customize/deep-dives/rules) | Markdown rules with `globs` and a content `regex`, applied to files provided as context |
+| [Hookify](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/hookify) | Markdown rules with regexes on commands, prompts, file paths and new text, run as Claude Code works; a rule can warn or block |
+| [Danger JS](https://danger.systems/js/) | Checks written in JavaScript or TypeScript that can read a pull request's changed files and their diffs |
+| [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules) | Code analysis rules, tested against annotated matching and non-matching code |
 | [pre-commit](https://pre-commit.com/) | `check-hooks-apply` and `check-useless-excludes` catch dead triggers |
-| Claude Code, Cursor, Copilot, Cline | Path-scoped instruction files |
-| CodeRabbit, Greptile | Path-scoped review instructions inside their own review product |
+| [Claude Code](https://code.claude.com/docs/en/memory), [Cursor](https://cursor.com/docs/context/rules), [Copilot](https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions) | Instruction files scoped by path |
 
-**Why it is still worth having.** Matching by path and content is not new, and we do not
-claim it. The search found no tool that combines a standalone, deterministic, model-free
-answer for a diff, an explanation of why each rule applied, and rejection of triggers that
-are too broad, too narrow or untested. That is the pitch, with the linter first. The
-search does not show that no such tool exists.
+[RuleMule](https://github.com/hjanuschka/rulemule) is in private preview and its public page
+does not say how it works, so no comparison is made.
+
+Matching by path and content is not new, and we do not claim it. What rulematch puts
+together is a model-free answer for a diff, the reason each topic matched, and a linter for
+weak triggers. We have not shown that no other tool does the same.
 
 ## Rule files
 
@@ -106,9 +103,10 @@ apply" without rewriting them. Detection is by file name.
 - Foreign frontmatter is read leniently: other keys are ignored and unquoted values allowed.
 - A Cursor rule with neither `globs` nor `alwaysApply: true` is chosen by a model or by
   hand, so it is listed under `skipped`, as is a Copilot file with no `applyTo`.
-- A Cursor or Copilot glob with no `/` is treated as `**/<glob>`; a Claude Code one stays
-  root-anchored. The Cursor and Copilot choice is our assumption and is not verified
-  against their implementations. `[...]` classes stay literal in every format.
+- An imported glob with no `/` is treated as `**/<glob>`. Claude Code documents this. For
+  Cursor and Copilot it is our assumption, and one Cursor example suggests `*.ts` may mean
+  the root only, so rulematch can match more than Cursor does.
+- `[...]` classes stay literal in every format, although Claude Code reads them as classes.
 - Imported rules have no examples, so `untested` does not apply to them.
 - Continue's `regex` is not imported: it tests whole-file content, not changed lines.
 

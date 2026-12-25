@@ -155,7 +155,7 @@ class RuleTests(unittest.TestCase):
     def test_imports(self):
         self.assertTrue(rule("title: x", "claude").always)
         claude = rule("paths:\n  - '*.py'", "claude")
-        self.assertFalse(claude.paths[0].matches("a/b.py"))
+        self.assertTrue(claude.paths[0].matches("a/b.py"))
 
         cursor = rule("globs: *.{ts,tsx}, docs/*.md\nalwaysApply: false", "cursor")
         self.assertEqual([g.source for g in cursor.paths], ["*.{ts,tsx}", "docs/*.md"])
