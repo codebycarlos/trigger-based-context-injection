@@ -5,10 +5,10 @@ from unittest import mock
 
 from rulematch import match
 from rulematch.diff import FileChange, Line
-from rulematch.rules import Example, Glob, Rule
+from rulematch.rules import Example, Rule, compile_glob
 
-PY = Glob("src/**/*.py", re.compile(r"src/(?:.*/)?[^/]*\.py"))
-VENDOR = Glob("src/vendor/**", re.compile(r"src/vendor/.*"))
+PY = compile_glob("src/**/*.py")
+VENDOR = compile_glob("src/vendor/**")
 
 
 def rule(rule_id="r", **keys):

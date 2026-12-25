@@ -22,6 +22,9 @@ _KEY_LINE = re.compile(r"([A-Za-z_][\w-]*):(?:[ \t]+(.*))?\Z")
 _ITEM_LINE = re.compile(r"([ \t]*)-(?:[ \t]+(.*))?\Z")
 _QUOTED = re.compile(r"""'(?:[^']|'')*'|"(?:[^"\\]|\\.)*\"""")
 _MAX_BRACE_ALTERNATIVES = 256
+_MAX_BRACES = 32
+_MAX_GLOB_LENGTH = 500
+_PATH_KEYS = ("paths", "globs", "applyTo")
 
 
 class RuleError(ValueError):
@@ -36,10 +39,52 @@ class Example:
     text: Optional[str]
 
 
+def _match_segment(pattern: str, name: str) -> bool:
+    """`*` and `?` within one segment, without exponential backtracking."""
+    p = n = 0
+    star, mark = -1, 0
+    while n < len(name):
+        if p < len(pattern) and pattern[p] == "*":
+            star, mark = p, n
+            p += 1
+        elif p < len(pattern) and pattern[p] in ("?", name[n]):
+            p += 1
+            n += 1
+        elif star >= 0:
+            mark += 1
+            p, n = star + 1, mark
+        else:
+            return False
+    return not pattern[p:].strip("*")
+
+
+def _match_segments(pattern: Sequence[str], names: Sequence[str]) -> bool:
+    """The same walk one level up, where `**` spans any number of segments."""
+    p = n = 0
+    star, mark = -1, 0
+    while n < len(names):
+        if p < len(pattern) and pattern[p] == "**":
+            star, mark = p, n
+            p += 1
+        elif p < len(pattern) and _match_segment(pattern[p], names[n]):
+            p += 1
+            n += 1
+        elif star >= 0:
+            mark += 1
+            p, n = star + 1, mark
+        else:
+            return False
+    return all(segment == "**" for segment in pattern[p:])
+
+
 @dataclass(frozen=True)
 class Glob:
     source: str  # as written in the rule file
-    regex: Pattern[str]
+    alternatives: Tuple[Tuple[str, ...], ...]  # segments, braces expanded
+
+    def matches(self, path: str) -> bool:
+        names = path.split("/")
+        return any(_match_segments(one, names) for one in self.alternatives)
 
 
 @dataclass(frozen=True)
@@ -195,7 +240,11 @@ def parse_foreign_frontmatter(source: str) -> Dict[str, Value]:
         if item and open_key:
             existing = result.get(open_key)
             items = existing if isinstance(existing, list) else []
-            items.append(_unquote((item.group(2) or "").strip()))
+            raw = (item.group(2) or "").strip()
+            if open_key in _PATH_KEYS:
+                items.extend(_path_list(raw))
+            else:
+                items.append(_unquote(raw))
             result[open_key] = items
             continue
         found = _KEY_LINE.match(line)
@@ -203,9 +252,19 @@ def parse_foreign_frontmatter(source: str) -> Dict[str, Value]:
             open_key = None
             continue
         key, raw = found.group(1), (found.group(2) or "").strip()
+        if key in _PATH_KEYS:
+            raw = _strip_comment(raw)
         open_key = None if raw else key
         if not raw:
             result[key] = ""
+        elif key in _PATH_KEYS:
+            listed = raw.startswith("[") and raw.endswith("]")
+            if listed:
+                result[key] = _path_list(raw[1:-1])
+            elif len(_split_commas(raw)) > 1 and ("'" in raw or '"' in raw):
+                result[key] = _path_list(raw)
+            else:
+                result[key] = _unquote(raw)
         elif raw.startswith("[") and raw.endswith("]"):
             result[key] = [_unquote(part) for part in _split_commas(raw[1:-1])]
         elif raw.lower() in ("true", "false"):
@@ -221,12 +280,39 @@ def _unquote(raw: str) -> str:
     return raw
 
 
+def _strip_comment(raw: str) -> str:
+    """Drop a ` # ...` comment that is outside quotes."""
+    quote = ""
+    for index, char in enumerate(raw):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"" and (index == 0 or raw[index - 1] in " ,["):
+            quote = char
+        elif char == "#" and (index == 0 or raw[index - 1] in " \t"):
+            return raw[:index].rstrip()
+    return raw
+
+
+def _path_list(raw: str) -> List[str]:
+    """Globs from a value such as `a, b`, `"a", "b"` or `"a,b"`."""
+    return [
+        glob
+        for part in _split_commas(_strip_comment(raw))
+        for glob in _split_commas(_unquote(part))
+    ]
+
+
 def _split_commas(text: str) -> List[str]:
-    """Split on commas that are not inside braces."""
+    """Split on commas that are not inside braces or quotes."""
     parts = [""]
     depth = 0
+    quote = ""
     for char in text:
-        if char == "," and depth == 0:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"" and not parts[-1].strip():
+            quote = char
+        elif char == "," and depth == 0:
             parts.append("")
             continue
         depth += {"{": 1, "}": -1}.get(char, 0)
@@ -236,11 +322,24 @@ def _split_commas(text: str) -> List[str]:
 
 def compile_glob(source: str) -> Glob:
     """Compile a root-anchored glob. Raises RuleError."""
-    pattern = source.lstrip("/")
+    if len(source) > _MAX_GLOB_LENGTH:
+        raise RuleError("glob is longer than %d characters" % _MAX_GLOB_LENGTH)
+    if source.count("{") > _MAX_BRACES:
+        raise RuleError("more than %d braces in glob %r" % (_MAX_BRACES, source))
+    pattern = source
+    while pattern.startswith(("/", "./")):
+        pattern = pattern[pattern.index("/") + 1 :]
     if not pattern or pattern.endswith("/"):
         raise RuleError("glob %r matches no file" % source)
-    alternatives = [_translate_glob(one) for one in _expand_braces(pattern, source)]
-    return Glob(source, re.compile(r"\A(?:%s)\Z" % "|".join(alternatives), re.DOTALL))
+    return Glob(source, tuple(_segments(one) for one in _expand_braces(pattern, source)))
+
+
+def _segments(pattern: str) -> Tuple[str, ...]:
+    segments = pattern.split("/")
+    # A trailing `**` needs at least one more segment.
+    if segments[-1] == "**" and len(segments) > 1:
+        segments.append("*")
+    return tuple(segments)
 
 
 def _expand_braces(pattern: str, source: str) -> List[str]:
@@ -271,24 +370,6 @@ def _expand_braces(pattern: str, source: str) -> List[str]:
         if len(expanded) > _MAX_BRACE_ALTERNATIVES:
             raise RuleError("too many brace alternatives in glob %r" % source)
     return expanded
-
-
-def _translate_glob(pattern: str) -> str:
-    segments = pattern.split("/")
-    out = ""
-    for position, segment in enumerate(segments):
-        last = position == len(segments) - 1
-        if segment == "**":
-            if not last:
-                out += "(?:[^/]*/)*"
-            else:
-                out += ".+" if position else ".*"
-            continue
-        for char in re.sub(r"\*+", "*", segment):
-            out += {"*": "[^/]*", "?": "[^/]"}.get(char, re.escape(char))
-        if not last:
-            out += "/"
-    return out
 
 
 def parse_example(raw: str) -> Example:
@@ -383,7 +464,7 @@ def _compile_patterns(sources: Sequence[str]) -> Tuple[Pattern[str], ...]:
     for source in sources:
         try:
             compiled.append(re.compile(source))
-        except (re.error, OverflowError, RecursionError) as error:
+        except (re.error, ValueError, OverflowError, RecursionError) as error:
             raise RuleError("bad regex %r: %s" % (source, error)) from None
     return tuple(compiled)
 
@@ -410,7 +491,7 @@ def _foreign_rule(
     globs = []
     for source in [] if always else sources:
         if format != "claude" and "/" not in source:
-            globs.append(Glob(source, compile_glob("**/" + source).regex))
+            globs.append(Glob(source, compile_glob("**/" + source).alternatives))
         else:
             globs.append(compile_glob(source))
     description = data.get("description", "")
@@ -425,6 +506,17 @@ def _foreign_rule(
     )
 
 
+_OUTSIDE = "link points outside the rules directory; pass its target with --rules"
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root)
+    except (ValueError, OSError, RuntimeError):  # RuntimeError: a link loop
+        return False
+    return True
+
+
 def load_rules(directories: Sequence[Path]) -> RuleSet:
     """Load every rule under the directories.
 
@@ -437,20 +529,35 @@ def load_rules(directories: Sequence[Path]) -> RuleSet:
     for directory in map(Path, directories):
         if not directory.is_dir():
             raise RuleError("rules directory not found: %s" % directory)
-        found = sorted(
-            Path(root) / name
-            for root, _, names in os.walk(directory)
-            for name in names
-            if name.endswith((".md", ".mdc"))
-        )
-        if not found:
+        root = directory.resolve()
+        found = []
+        refused: List[BrokenRule] = []
+        for folder, subfolders, names in os.walk(directory):
+            # Links are not walked: an inside target is already loaded by its own
+            # path, and an outside one could expose any readable file.
+            for name in subfolders:
+                link = Path(folder) / name
+                if link.is_symlink() and not _inside(link, root):
+                    rule_id = link.relative_to(directory).as_posix() + "/"
+                    refused.append(BrokenRule(rule_id, link.as_posix(), _OUTSIDE))
+            found += [Path(folder) / name for name in names if name.endswith((".md", ".mdc"))]
+        found.sort()
+        if not found and not refused:
             raise RuleError("no rule files in %s" % directory)
+        broken += sorted(refused, key=lambda rule: rule.id)
         for path in found:
             rule_id = path.relative_to(directory).with_suffix("").as_posix()
             file = path.as_posix()
             if rule_id in seen:
                 raise RuleError("duplicate rule id %r: %s and %s" % (rule_id, seen[rule_id], file))
             seen[rule_id] = file
+            if not _inside(path, root):
+                broken.append(BrokenRule(rule_id, file, _OUTSIDE))
+                continue
+            # A FIFO or device would block or never end.
+            if not path.is_file():
+                broken.append(BrokenRule(rule_id, file, "not a regular file"))
+                continue
             try:
                 text = path.read_text(encoding="utf-8")
                 parsed = parse_rule(text, rule_id, file, detect_format(path))

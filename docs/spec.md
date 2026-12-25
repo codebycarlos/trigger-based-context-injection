@@ -83,7 +83,11 @@ and any other syntax are errors, and an unknown key suggests the closest known o
 Repository-root anchored, case-sensitive, matched against `/`-separated paths. `*` and `?`
 stay within one segment. `**/` spans zero or more directories and a trailing `/**` matches
 everything below. `{a,b}` expands to alternatives. Every other character, including `[`,
-is literal. Dot files get no special treatment.
+is literal. A leading `/` or `./` is ignored. Dot files get no special treatment. A glob
+holds at most 500 characters and 32 braces.
+
+A link inside a rules directory that resolves outside it is `invalid`, as is anything
+that is not a regular file.
 
 ## Importing path-only rule formats
 
@@ -110,8 +114,8 @@ apply" without rewriting them. Detection is by file name.
 | Code | Reported when |
 |---|---|
 | `invalid` | Bad frontmatter, key, glob or regex, or no trigger and not `always` |
-| `broad` | A catch-all glob (`**`, `**/*`, `*/**`) with no patterns; or a pattern that matches an empty line or over 20% of a built-in corpus of ordinary code lines |
-| `narrow` | A `paths` entry that no `match` example satisfies, or an `added`/`removed` pattern that hits no `match` example |
+| `broad` | With no patterns, `paths` matching over 75% of a built-in list of paths; a pattern hitting over 20% of a built-in corpus of code lines, or all patterns together over 40% (90% when `paths` names only other kinds of file) |
+| `narrow` | A `paths` entry that no `match` example satisfies, an `added`/`removed` pattern that hits no `match` example, `exclude` cancelling everything below folders, or `unless` hitting over 50% of the corpus |
 | `untested` | Fewer than two distinct `match` examples or no `skip` example (`always` and imported rules are exempt) |
 | `failed` | A `match` example does not apply, or a `skip` example does |
 
@@ -178,6 +182,8 @@ Dependencies point one way: `rules` and `diff` import no sibling, `match` import
 `lint` imports those three, `cli` imports all.
 
 The diff parser counts hunk lines, so changed text starting `++` is not read as a header.
+In `git format-patch` output it skips each commit message up to `diff --git`, and it drops
+a byte order mark from a file's first line.
 It decodes Git's quoted paths and rejects combined (merge) diffs.
 
 ## Limits, to repeat in the README

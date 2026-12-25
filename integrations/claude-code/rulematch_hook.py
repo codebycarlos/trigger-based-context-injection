@@ -4,7 +4,9 @@
 It diffs the edited file against HEAD, runs `rulematch check` on that diff and
 returns the matching rules as extra context. It never blocks a tool call.
 
-See settings.example.json beside this file. Environment variables:
+To install, merge settings.example.json (beside this file) into your project's
+.claude/settings.json and replace /path/to/rulematch with this checkout's path.
+Environment variables:
   RULEMATCH_HOME   directory holding the rulematch package
                    (default: the checkout this file is in)
   RULEMATCH_RULES  rules directory, relative to the repository root

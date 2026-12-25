@@ -18,6 +18,7 @@ _PREFIXES = {("a/", "b/")}
 for _old, _new in (("a", "b"), ("i", "w"), ("c", "w"), ("c", "i"), ("o", "w"), ("1", "2")):
     _PREFIXES |= {(_old + "/", _new + "/"), (_new + "/", _old + "/")}
 _DEV_NULL = "/dev/null"
+_MAIL = re.compile(r"From [0-9a-f]{40,64} ")  # starts a `git format-patch` message
 
 
 class DiffError(ValueError):
@@ -84,6 +85,12 @@ def _strip_prefixes(old: str, new: str) -> Tuple[Optional[str], Optional[str]]:
     return (None if old == _DEV_NULL else old, None if new == _DEV_NULL else new)
 
 
+def _is_noprefix(rest: str) -> bool:
+    """Prefixed names always differ, so identical halves mean there are no prefixes."""
+    middle = len(rest) // 2
+    return len(rest) % 2 == 1 and rest[middle] == " " and rest[:middle] == rest[middle + 1 :]
+
+
 def _git_line_paths(rest: str) -> Tuple[Optional[str], Optional[str]]:
     """Paths from a `diff --git` line, or (None, None) if they are ambiguous."""
     quoted = _QUOTED.match(rest)
@@ -96,6 +103,8 @@ def _git_line_paths(rest: str) -> Tuple[Optional[str], Optional[str]]:
         # Unquoted paths may hold spaces. An unrenamed file repeats its name,
         # so the separating space is exactly in the middle.
         middle = len(rest) // 2
+        if _is_noprefix(rest):
+            return rest[:middle], rest[middle + 1:]
         if len(rest) % 2 and rest[middle] == " ":
             old, new = rest[:middle], rest[middle + 1:]
             stripped = _strip_prefixes(old, new)
@@ -108,7 +117,8 @@ def _git_line_paths(rest: str) -> Tuple[Optional[str], Optional[str]]:
             new = "b/" + tail
         else:
             return (None, None)
-    return _strip_prefixes(decode_path(old), decode_path(new))
+    old, new = decode_path(old), decode_path(new)
+    return (old, new) if old == new else _strip_prefixes(old, new)
 
 
 class _File:
@@ -125,6 +135,8 @@ class _File:
         self.described = False  # saw anything beyond the `diff --git` line
         self.named = False  # saw `---` and `+++`
         self.hunks = 0
+        self.renamed = False  # names came from `rename` or `copy` lines
+        self.noprefix = False  # the `diff --git` line shows diff.noprefix
 
     def finish(self) -> FileChange:
         old = None if self.added_file else self.old
@@ -136,6 +148,11 @@ class _File:
         if self.named and not self.hunks:
             raise DiffError(f"no hunks for {new or old}")
         return FileChange(old, new, tuple(self.lines), self.binary)
+
+
+def _without_bom(text: str, number: int) -> str:
+    """A byte order mark on a file's first line would defeat `^` patterns."""
+    return text[1:] if number == 1 and text.startswith("\ufeff") else text
 
 
 def _read_hunk(rows: List[str], index: int, current: _File) -> int:
@@ -153,12 +170,13 @@ def _read_hunk(rows: List[str], index: int, current: _File) -> int:
             raise DiffError("the diff ends in the middle of a hunk")
         row = rows[index]
         marker = row[:1] or " "  # some tools strip the space from blank context
+        content = row[1:]
         if marker == "+" and new_left:
-            current.lines.append(Line("added", new_number, row[1:]))
+            current.lines.append(Line("added", new_number, _without_bom(content, new_number)))
             new_number += 1
             new_left -= 1
         elif marker == "-" and old_left:
-            current.lines.append(Line("removed", old_number, row[1:]))
+            current.lines.append(Line("removed", old_number, _without_bom(content, old_number)))
             old_number += 1
             old_left -= 1
         elif marker == " " and old_left and new_left:
@@ -199,14 +217,25 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
             current = None
 
     index = 0
+    in_message = False
     while index < len(rows):
         row = rows[index]
         following = rows[index + 1] if index + 1 < len(rows) else ""
+        # A commit message may quote diff lines; only `diff --git` ends it.
+        if _MAIL.match(row):
+            close()
+            in_message = True
+        if in_message and not row.startswith("diff --git "):
+            index += 1
+            continue
+        in_message = False
         if row.startswith(("diff --cc ", "diff --combined ", "@@@ ")):
             raise DiffError("combined (merge) diffs are not supported")
         if row.startswith("diff --git "):
             close()
-            current = _File(True, *_git_line_paths(row[len("diff --git "):]))
+            rest = row[len("diff --git "):]
+            current = _File(True, *_git_line_paths(rest))
+            current.noprefix = _is_noprefix(rest)
         elif row.startswith("--- ") and following.startswith("+++ "):
             third = rows[index + 2] if index + 2 < len(rows) else ""
             opens_git = current is not None and current.git and not current.named
@@ -214,9 +243,14 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
                 if not opens_git:
                     close()
                     current = _File(False)
-                current.old, current.new = _strip_prefixes(
-                    _header_path(row[4:]), _header_path(following[4:])
-                )
+                old, new = _header_path(row[4:]), _header_path(following[4:])
+                if current.renamed:
+                    pass  # `rename from` and `rename to` never carry prefixes
+                elif current.noprefix:
+                    current.old = None if old == _DEV_NULL else old
+                    current.new = None if new == _DEV_NULL else new
+                else:
+                    current.old, current.new = _strip_prefixes(old, new)
                 current.named = current.described = True
                 index += 2
                 continue
@@ -246,6 +280,7 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
             close()
         elif row.startswith(("rename from ", "copy from ")):
             current.old = decode_path(row.split(" from ", 1)[1])
+            current.renamed = True
             current.described = True
         elif row.startswith(("rename to ", "copy to ")):
             current.new = decode_path(row.split(" to ", 1)[1])

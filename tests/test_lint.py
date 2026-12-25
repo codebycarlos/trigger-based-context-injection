@@ -39,7 +39,7 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.lint_rule(good()), ())
 
     def test_catch_all_glob_is_broad_only_without_patterns(self):
-        for source in lint.CATCH_ALL_GLOBS:
+        for source in ("**", "**/*", "*/**", "**/**", "{**,zz}", "**/*.*"):
             self.assertEqual(codes(lint.check_broad(rule(paths=[source]))), ["broad"])
         self.assertEqual(lint.check_broad(rule(paths=["**"], added=["shell=True"])), ())
 

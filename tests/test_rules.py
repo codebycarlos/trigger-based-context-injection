@@ -94,9 +94,9 @@ class GlobTests(unittest.TestCase):
             glob = compile_glob(source)
             self.assertEqual(glob.source, source)
             for path in yes:
-                self.assertTrue(glob.regex.match(path), (source, path))
+                self.assertTrue(glob.matches(path), (source, path))
             for path in no:
-                self.assertFalse(glob.regex.match(path), (source, path))
+                self.assertFalse(glob.matches(path), (source, path))
 
     def test_bad(self):
         for bad in ("", "src/", "a{b", "a}b", "{a,b}" * 12):
@@ -155,12 +155,12 @@ class RuleTests(unittest.TestCase):
     def test_imports(self):
         self.assertTrue(rule("title: x", "claude").always)
         claude = rule("paths:\n  - '*.py'", "claude")
-        self.assertFalse(claude.paths[0].regex.match("a/b.py"))
+        self.assertFalse(claude.paths[0].matches("a/b.py"))
 
         cursor = rule("globs: *.{ts,tsx}, docs/*.md\nalwaysApply: false", "cursor")
         self.assertEqual([g.source for g in cursor.paths], ["*.{ts,tsx}", "docs/*.md"])
-        self.assertTrue(cursor.paths[0].regex.match("a/b.tsx"))
-        self.assertFalse(cursor.paths[1].regex.match("a/docs/b.md"))
+        self.assertTrue(cursor.paths[0].matches("a/b.tsx"))
+        self.assertFalse(cursor.paths[1].matches("a/docs/b.md"))
         self.assertTrue(rule("alwaysApply: true\nglobs: a", "cursor").always)
         self.assertIsInstance(rule("description: d", "cursor"), SkippedRule)
 

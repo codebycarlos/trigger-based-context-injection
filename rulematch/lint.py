@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Tuple
+from typing import List, Pattern, Sequence, Tuple
 
-from .match import evaluate_file, example_change, match_rule
-from .rules import Rule, RuleSet
+from .match import _watchdog, evaluate_file, example_change, match_rule
+from .rules import Glob, Rule, RuleSet
 
 CODES = ("invalid", "broad", "narrow", "untested", "failed")
 ALLOWABLE = ("broad", "narrow", "untested")
-CATCH_ALL_GLOBS = ("**", "**/*", "*/**")
+CATCH_ALL_SHARE = 0.75  # globs matching more than this share of PROBE_PATHS are broad
+PROBE_PATHS = tuple(
+    "README.md Makefile LICENSE ops/Dockerfile a.py tools/setup.cfg src/app.py src/pkg/util.py"
+    " src/index.ts web/ui/Button.tsx web/site.css web/page.html cmd/main.go lib/core.rs"
+    " app/models/user.rb db/schema.sql scripts/build.sh docs/guide.md config/app.yml"
+    " package.json tests/test_app.py assets/logo.svg bin/run api/v1/Server.java".split()
+)
+LIST_SHARE = 0.40  # the same limit for all of a rule's patterns together
+UNLESS_SHARE = 0.50  # `unless` cancelling more than this would silence the rule
+OTHER_FILE_SHARE = 0.90  # the limit when `paths` only names files unlike CORPUS
+CODE_SUFFIXES = tuple(
+    ".py .js .jsx .ts .tsx .go .java .rs .rb .sql .sh .html .css .json .yml .yaml .md".split()
+)
 BROAD_SHARE = 0.20  # a pattern hitting more than this share of CORPUS is broad
 # Invented lines in several languages; blank lines are tested separately.
 CORPUS: Tuple[str, ...] = (
@@ -144,21 +156,77 @@ def _finding(rule: Rule, code: str, detail: str) -> Finding:
     return Finding(rule.id, rule.file, code, detail)
 
 
+def _is_code(glob: Glob) -> bool:
+    """Whether the glob can name the kind of file CORPUS is drawn from."""
+    for segments in glob.alternatives:
+        name = segments[-1]
+        suffix = name[name.rfind(".") :] if "." in name else ""
+        if suffix in CODE_SUFFIXES or (not suffix and ("*" in name or "?" in name)):
+            return True
+        if "*" in suffix or "?" in suffix:
+            return True
+    return False
+
+
+def _shares(patterns: Sequence[Pattern[str]]) -> Tuple[List[float], float]:
+    """The share of CORPUS each pattern hits, and the share any of them hits."""
+    with _watchdog() as dog:
+        hits = [{i for i, line in enumerate(CORPUS) if dog.search(p, line)} for p in patterns]
+    union = set().union(*hits)
+    return [len(one) / len(CORPUS) for one in hits], len(union) / len(CORPUS)
+
+
 def check_broad(rule: Rule) -> Tuple[Finding, ...]:
     details = []
     patterns = rule.added + rule.removed
-    if not patterns:
-        details += ["glob " + g.source for g in rule.paths if g.source in CATCH_ALL_GLOBS]
-    for pattern in patterns:
-        if pattern.search(""):
-            details.append("pattern %s matches an empty line" % pattern.pattern)
-            continue
-        share = sum(1 for line in CORPUS if pattern.search(line)) / len(CORPUS)
-        if share > BROAD_SHARE:
+    if not patterns and rule.paths:
+        matched = sum(1 for path in PROBE_PATHS if any(g.matches(path) for g in rule.paths))
+        if matched / len(PROBE_PATHS) > CATCH_ALL_SHARE:
+            details.append("glob %s" % ", ".join(g.source for g in rule.paths))
+    elif patterns:
+        other = bool(rule.paths) and not any(map(_is_code, rule.paths))
+        limit = OTHER_FILE_SHARE if other else BROAD_SHARE
+        shares, together = _shares(patterns)
+        for pattern, share in zip(patterns, shares):
+            if share > limit:
+                details.append(
+                    "pattern %s matches %.0f%% of ordinary code lines"
+                    % (pattern.pattern, share * 100)
+                )
+        if not details and len(patterns) > 1 and together > max(limit, LIST_SHARE):
             details.append(
-                "pattern %s matches %.0f%% of ordinary code lines" % (pattern.pattern, share * 100)
+                "the patterns together match %.0f%% of ordinary code lines" % (together * 100)
             )
     return tuple(_finding(rule, "broad", d) for d in details)
+
+
+def _deep_paths(segments: Sequence[str]) -> List[str]:
+    """Invented paths that fit a glob, with `**` standing for one and two folders."""
+    paths = []
+    for folders in (["zq1"], ["zq1", "zq2"]):
+        out: List[str] = []
+        for segment in segments:
+            out += folders if segment == "**" else [segment.replace("*", "zq").replace("?", "z")]
+        paths.append("/".join(out))
+    return paths
+
+
+def _check_exclusions(rule: Rule) -> List[str]:
+    """`exclude` and `unless` entries that cancel most of what the rule is for."""
+    details = []
+    if rule.exclude:
+        for glob in rule.paths:
+            paths = [p for s in glob.alternatives if "**" in s for p in _deep_paths(s)]
+            if paths and all(any(x.matches(p) for x in rule.exclude) for p in paths):
+                details.append("exclude cancels everything below folders in glob " + glob.source)
+    if rule.unless:
+        for pattern, share in zip(rule.unless, _shares(rule.unless)[0]):
+            if share > UNLESS_SHARE:
+                details.append(
+                    "unless pattern %s cancels %.0f%% of ordinary code lines"
+                    % (pattern.pattern, share * 100)
+                )
+    return details
 
 
 def check_narrow(rule: Rule) -> Tuple[Finding, ...]:
@@ -173,8 +241,11 @@ def check_narrow(rule: Rule) -> Tuple[Finding, ...]:
             details.append("glob %s is satisfied by no match example" % glob.source)
     for side, patterns in (("added", rule.added), ("removed", rule.removed)):
         for pattern in patterns:
-            if not any(e.side == side and pattern.search(e.text or "") for e in rule.match):
+            with _watchdog() as dog:
+                hit = any(e.side == side and dog.search(pattern, e.text or "") for e in rule.match)
+            if not hit:
                 details.append("%s pattern %s hits no match example" % (side, pattern.pattern))
+    details += _check_exclusions(rule)
     return tuple(_finding(rule, "narrow", d) for d in details)
 
 

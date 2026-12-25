@@ -154,7 +154,7 @@ def _watchdog() -> Iterator[_Watchdog]:
 
 
 def _matching_glob(globs: Sequence[Glob], path: str) -> Optional[Glob]:
-    return next((glob for glob in globs if glob.regex.fullmatch(path)), None)
+    return next((glob for glob in globs if glob.matches(path)), None)
 
 
 def _line_pattern(rule: Rule, line: Line, dog: _Watchdog) -> Tuple[Optional[str], bool]:

@@ -35,6 +35,10 @@ export PYTHONPATH=/path/to/rulematch
 git diff main... | python3 -m rulematch check --format json
 ```
 
+Run it from your project's root, or pass `--rules`. `git diff main...` covers committed
+changes only; use `git diff HEAD` to include work in progress. A pipe hides a failed
+`git diff`, which then looks like an empty diff, so scripts need `set -o pipefail`.
+
 If a changed file under `src/` adds `subprocess.run(c, shell=True)` at line 12, the
 output is:
 
