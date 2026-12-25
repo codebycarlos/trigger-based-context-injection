@@ -40,23 +40,68 @@ same file can get different instructions. It also tells you why each one was pic
 
 There are more in the [example instructions](examples/instructions/).
 
-## Try it
+## Getting started
 
-This repo includes a small command-line tool that does steps 3 and 4, so you can see it working.
-You'll need git and Python 3.9 or later, and there's nothing to install:
+You'll need git and Python 3.9 or later.
+
+### Install
 
 ```sh
-git clone https://github.com/codebycarlos/trigger-based-context-injection.git
-cd trigger-based-context-injection
-PYTHONPATH=src python3 -m trigger_based_context_injection check --instructions examples/instructions --diff examples/diffs/data.diff
+pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.1.0
 ```
 
-It reads an example change and prints the instructions that match, and why. It doesn't contact any
-AI or change any files.
+If `pip` refuses, the [guide](docs/guide.md#install) shows how to use a virtual environment.
+
+### Try it
+
+From a git repo that has at least one commit:
+
+```sh
+mkdir .instructions
+curl -o .instructions/destructive-sql.md https://raw.githubusercontent.com/codebycarlos/trigger-based-context-injection/v0.1.0/examples/instructions/data/destructive-sql.md
+echo 'DROP TABLE drafts;' > cleanup.sql
+git add -N cleanup.sql
+git diff HEAD | trigger-based-context-injection check --body
+```
+
+You should see the instruction, why it was picked and its text. It only prints: it doesn't contact
+any AI. To remove the trial files afterwards:
+
+```sh
+git rm --cached cleanup.sql && rm cleanup.sql .instructions/destructive-sql.md
+```
+
+### Write your own instruction
+
+Each instruction is a markdown file. For example, this is
+[`destructive-sql.md`](examples/instructions/data/destructive-sql.md):
+
+```markdown
+---
+description: Dropping data needs a rollback plan
+paths:
+  - '**/*.sql'
+added:
+  - '(?i)\bdrop\s+(table|column)\b'
+match:
+  - 'migrations/1.sql: DROP TABLE drafts;'
+  - 'db/x.sql: alter table t drop column c;'
+skip:
+  - 'db/x.sql: CREATE TABLE drafts (id int);'
+---
+Write down how to restore what is dropped.
+```
+
+- `paths`: the files it's about.
+- `added`: patterns that an added line has to match.
+- `match` and `skip`: examples that should and shouldn't trigger it. Write at least two `match` and
+  one `skip`, and `lint` will check them for you.
+- The text at the bottom is what the model gets to read.
+
+If an instruction applies to every change, use `always: true` instead of triggers.
 
 ## Go further
 
-- [Getting started](docs/getting-started.md): write an instruction and use it on your project.
 - [Guide](docs/guide.md): every command, trigger and the linter (which checks your instructions for
   mistakes).
 - [Claude Code](integrations/claude-code/): the one ready-made AI integration so far. Any tool that
