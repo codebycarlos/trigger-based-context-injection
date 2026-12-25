@@ -42,8 +42,8 @@ There are more in the [example instructions](examples/instructions/).
 
 ## Try it
 
-The command in this repo is one small example of the technique. You'll need git and Python 3.9 or
-later, and there's nothing to install:
+This repo includes a small command-line tool that does steps 3 and 4, so you can see it working.
+You'll need git and Python 3.9 or later, and there's nothing to install:
 
 ```sh
 git clone https://github.com/codebycarlos/trigger-based-context-injection.git
