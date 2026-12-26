@@ -1,92 +1,19 @@
 # Trigger-based context injection
 
-**This is a technique for giving an AI model only the instructions that matter for a change, such
-as one you're asking it to review.**
+A command-line tool that picks which of your written rules apply to a code change, so an AI
+reviewer or coding assistant gets those rules and not your whole rulebook.
 
-## The problem
+## Why
 
-AI tools read a limited amount of text at once, called the "context". Put every rule you have into
-it and it fills up quickly. It's also more expensive, since you usually pay for every bit of text the
-model reads (measured in "tokens"), and the one rule your change needs can get lost among the rest.
+A long rules file is read in full on every task. It costs more, and the one rule your change needs
+can get lost among the rest.
 
-## How it works
+Here, each rule is its own file and says when it applies. Ordinary code, not a model, checks your
+change against every rule.
 
-1. You write each instruction once and say when it applies. That condition is the "trigger".
-2. You change something, for example you edit a file.
-3. Regular code (not the model) checks the change against every trigger.
-4. Only the instructions that match get given to the model.
+## An example
 
-Say you want a rollback plan (how to undo it) any time someone drops a database column. The trigger
-is the words `DROP COLUMN` in a `.sql` file. Add those words and the model gets the instruction. Fix
-a typo somewhere else and it doesn't.
-
-![A change that drops a database column triggers three of five instructions, and only those three reach the model](docs/images/how-it-works.svg)
-
-## Isn't this what `CLAUDE.md` or `AGENTS.md` do?
-
-Files like `CLAUDE.md` and `AGENTS.md` are usually read in full every time, whatever you're working
-on. Some tools can also load rules by file path, such as Claude Code's `.claude/rules`, Cursor's
-rules and Copilot's instruction files. If that's enough for you, use it.
-
-This technique goes a step further and looks at the lines you actually changed, so two edits to the
-same file can get different instructions. It also tells you why each one was picked.
-
-## What you could use it for
-
-The main use is making sure a skill or agent is given your rules for the change in front of it, such
-as a code review.
-
-Without this, a review skill can load every rule, or hope the model picks the right ones to read.
-With it, code checks the diff and hands the model each rule whose trigger matches.
-
-For example, you ask for a review of a change that drops a database column and removes an assertion
-(a check) from a test:
-
-1. The review skill runs the check on the diff.
-2. The check matches the rules for destructive SQL and removed assertions.
-3. The model reviews the change with those rules in front of it, and names the rule behind each
-   point.
-
-The Claude Code plugin includes this as a
-[review skill](integrations/claude-code/skills/review-with-instructions/SKILL.md), and a hook that
-gives Claude the matching rules while it edits. The [example instructions](examples/instructions/)
-show more rules.
-
-## Getting started
-
-You'll need git and Python 3.9 or later.
-
-### Install
-
-```sh
-pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.2.0
-```
-
-If `pip` refuses, the [guide](docs/guide.md#install) shows how to use a virtual environment.
-
-### Try it
-
-From a git repo that has at least one commit:
-
-```sh
-mkdir .instructions
-curl -o .instructions/destructive-sql.md https://raw.githubusercontent.com/codebycarlos/trigger-based-context-injection/v0.2.0/examples/instructions/data/destructive-sql.md
-echo 'DROP TABLE drafts;' > cleanup.sql
-git add -N cleanup.sql
-git diff HEAD | trigger-based-context-injection check --body
-```
-
-You should see the instruction, why it was picked and its text. It only prints: it doesn't contact
-any AI. To remove the trial files afterwards:
-
-```sh
-git rm --cached cleanup.sql && rm cleanup.sql .instructions/destructive-sql.md
-```
-
-### Write your own instruction
-
-Each instruction is a markdown file. For example, this is
-[`destructive-sql.md`](examples/instructions/data/destructive-sql.md):
+This rule applies when a `.sql` file gains a line that drops a table or column:
 
 ```markdown
 ---
@@ -95,37 +22,81 @@ paths:
   - '**/*.sql'
 added:
   - '(?i)\bdrop\s+(table|column)\b'
-match:
-  - 'migrations/1.sql: DROP TABLE drafts;'
-  - 'db/x.sql: alter table t drop column c;'
-skip:
-  - 'db/x.sql: CREATE TABLE drafts (id int);'
 ---
 Write down how to restore what is dropped.
 ```
 
-- `paths`: the files it's about.
-- `added`: patterns that an added line has to match.
-- `match` and `skip`: examples that should and shouldn't trigger it. Write at least two `match` and
-  one `skip`, and `lint` will check them for you.
-- The text at the bottom is what the model gets to read.
+Add `DROP TABLE drafts;` to `cleanup.sql` and the tool prints:
 
-If an instruction applies to every change, use `always: true` instead of triggers.
+```text
+destructive-sql: Dropping data needs a rollback plan
+  cleanup.sql:1  (glob **/*.sql, added line matches (?i)\bdrop\s+(table|column)\b)
+      DROP TABLE drafts;
 
-## Go further
+    Write down how to restore what is dropped.
+```
 
-- [Guide](docs/guide.md): every command, trigger and the linter (which checks your instructions for
-  mistakes).
-- [Claude Code plugin](integrations/claude-code/): the one ready-made AI integration so far. Any tool that
-  reads text can use the output.
-- [Pre-commit hook](integrations/pre-commit/) and [CI example](integrations/ci/): run it on every
-  commit or pull request.
-- [Specification](docs/spec.md) and [related tools](docs/spec.md#what-already-exists).
-- [Contributing](CONTRIBUTING.md) and the [MIT licence](LICENSE).
+Fix a typo somewhere else and this rule stays out.
+
+## Isn't this what `CLAUDE.md` or `AGENTS.md` do?
+
+Those files are usually read in full every time. Claude Code, Cursor and Copilot can also load
+rules by file path, and if that is enough for you, use it. This tool also looks at the changed
+lines, so two edits to the same file can get different rules.
+
+## Try it
+
+You need git and Python 3.9 or later.
+
+```sh
+pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.2.0
+```
+
+If `pip` refuses, [use a virtual environment](docs/guide.md#install).
+
+Then, in a git repo with at least one commit:
+
+```sh
+mkdir -p .instructions
+curl -o .instructions/destructive-sql.md https://raw.githubusercontent.com/codebycarlos/trigger-based-context-injection/v0.2.0/examples/instructions/data/destructive-sql.md
+echo 'DROP TABLE drafts;' > cleanup.sql
+git add -N cleanup.sql
+git diff HEAD | trigger-based-context-injection check --body
+```
+
+To remove the trial files:
+
+```sh
+git rm --cached cleanup.sql && rm cleanup.sql .instructions/destructive-sql.md && rmdir .instructions
+```
+
+## Use it in your workflow
+
+The tool only prints text. It never calls an AI.
+
+- [Claude Code plugin](integrations/claude-code/): gives Claude the matching rules as it edits, and
+  adds a [review skill](integrations/claude-code/skills/review-with-instructions/SKILL.md).
+- [Pre-commit hook](integrations/pre-commit/): runs on every commit.
+- [CI example](integrations/ci/): runs on every pull request.
+- Anything else that reads text can use the output.
+
+![A change that drops a database column triggers three of five instructions, and only those three reach the model](docs/images/how-it-works.svg)
+
+## Write your own rules
+
+The tool calls rules "instructions". Put each one in a markdown file in `.instructions/`, like the
+example above. The [guide](docs/guide.md) covers every trigger and command, including `lint`, which
+checks your rules for mistakes. There are more [examples](examples/instructions/) to copy.
 
 ## Limits
 
-- It only matches text in changed lines, so it can pick the wrong instruction or miss one.
-- There has to be a change. Asking a question won't trigger anything.
-- Someone has to write the instructions and keep them up to date.
-- Nobody has measured yet whether it makes a model follow instructions better.
+- Triggers match file paths and the text of changed lines. They don't understand the code, so a rule
+  can be picked wrongly or missed.
+- It works from a change. Asking a question won't bring up a rule.
+- Someone has to write the rules and keep them up to date.
+- Nobody has measured yet whether it makes a model follow rules better.
+
+## More
+
+[Specification](docs/spec.md), [related tools](docs/spec.md#what-already-exists),
+[contributing](CONTRIBUTING.md) and the [MIT licence](LICENSE).
