@@ -67,7 +67,8 @@ Pass arguments as a list.
 `key: value` with a string or `true`/`false`; inline lists `[a, b]`; block lists of
 `- item`; `#` comment lines. Single-quoted strings are literal (`''` means `'`), so regex
 backslashes survive. Double-quoted strings take JSON escapes. Unknown keys, duplicate keys
-and any other syntax are errors, and an unknown key suggests the closest known one.
+and any other syntax are errors, and an unknown key suggests a close known one or lists them
+all. A trigger key that is present but empty is an error; `match`, `skip` and `allow` may be empty.
 
 ## Matching
 
@@ -75,7 +76,13 @@ and any other syntax are errors, and an unknown key suggests the closest known o
   patterns, has changed lines that hit. Only `unless_changed` looks at other files.
 - List entries are alternatives. All four pattern keys are alternatives to each other.
 - `added` and `removed` are Python `re.search` over one changed line without its `+` or `-`.
-  Context lines never match.
+  Context lines never match. Only the first 10,000 characters of a line are searched, and a cut
+  is reported in `not_checked`.
+- A file that Git reports as binary, or whose lines hold NUL (as UTF-16 does), cannot be read by
+  patterns. It is reported in `not_checked`. Run `git diff --text` to search files that a `-diff`
+  attribute hides.
+- Possessive repeats, atomic groups and a global flag such as `(?i)` in the middle of a pattern
+  are errors on every Python version.
 - `added_text` and `removed_text` search a file's added, or removed, lines joined with a
   newline, so a pattern can span lines. Lines from separate hunks sit next to each other. A
   side with no lines is not searched. `^` and `$` mean the start and end of the joined text
@@ -97,8 +104,12 @@ and any other syntax are errors, and an unknown key suggests the closest known o
 Repository-root anchored, case-sensitive, matched against `/`-separated paths. `*` and `?`
 stay within one segment. `**/` spans zero or more directories and a trailing `/**` matches
 everything below. `{a,b}` expands to alternatives. Every other character, including `[`,
-is literal. A leading `/` or `./` is ignored. Dot files get no special treatment. A glob
-holds at most 500 characters and 32 braces.
+is literal. A leading `/` or `./` is ignored, in each brace alternative. A trailing `/` and
+empty, `.` or `..` segments are errors. Dot files get no special treatment. A glob holds at most
+500 characters and 32 braces, and expands to at most 256 alternatives.
+
+An instruction's id is its path below its instructions folder, without the suffix. Ids must be
+unique across all the folders given, so prefer one folder with subfolders.
 
 A link inside an instructions directory that resolves outside it is `invalid`, as is anything
 that is not a regular file.
@@ -114,15 +125,18 @@ apply" without rewriting them. Detection is by file name.
 | Format | Files | Path key | Becomes `always` when |
 |---|---|---|---|
 | Claude Code | `.md` under a `.claude/rules` directory | `paths` | `paths` is absent |
-| Cursor | `*.mdc` | `globs` (list or comma-separated, often unquoted) | `alwaysApply: true` |
-| Copilot | `*.instructions.md` | `applyTo` (comma-separated) | `applyTo` is `**` |
+| Cursor | `*.mdc` | `globs` (list or comma-separated, often unquoted) | `alwaysApply: true`, or `globs` is `**` or `**/*` |
+| Copilot | `*.instructions.md` | `applyTo` (comma-separated) | `applyTo` is `**` or `**/*` |
 
-- Foreign frontmatter is read leniently: other keys are ignored and unquoted values allowed.
+- Foreign frontmatter is read leniently: other keys are ignored and unquoted values allowed. A
+  path list may span lines. `null` or `~` means empty, and a `|` or `>` block is an error.
+- `allow` is a key of this format only, so it has no effect in an imported file.
 - A Cursor rule with neither `globs` nor `alwaysApply: true` is chosen by a model or by
   hand, so it is listed under `skipped`, as is a Copilot file with no `applyTo`.
-- An imported glob with no `/` is treated as `**/<glob>`. Claude Code documents this. For
-  Cursor and Copilot it is our assumption, and one Cursor example suggests `*.ts` may mean
-  the root only, so this tool can match more than Cursor does.
+- In Claude Code and Cursor files, a glob or brace alternative with no `/` is treated as
+  `**/<glob>`. Claude Code documents this. For Cursor it is our assumption, and one Cursor example
+  suggests `*.ts` may mean the root only, so this tool can match more than Cursor does.
+- Copilot globs are root-anchored: `*.py` means the current folder only.
 - `[...]` classes stay literal in every format, although Claude Code reads them as classes.
 - Imported instructions have no examples, so `untested` does not apply to them.
 - Continue's `regex` is not imported: it tests whole-file content, not changed lines.
@@ -167,12 +181,13 @@ to test, an instruction that has patterns applies to every file that passes its 
 is marked `unchecked`, so nothing is dropped in silence. An instruction with patterns and no
 `paths` therefore applies to any listed file.
 
-`--body` adds instruction text to the output. `explain` shows each condition per file and which
-failed first.
+`--body` adds instruction text to the output. `explain` shows each condition per file, which
+failed first and what it was tested against. `--version` prints the version.
 
 Exit codes: 0 no findings (with or without matches), 1 any finding, 2 bad usage, unreadable
-or malformed input, or a missing or empty instructions directory. An empty diff is valid and
-matches only instructions with `empty_diff: true`.
+or malformed input, a terminal or closed standard input, a missing or empty instructions
+directory, an instruction that could not be run, or an internal error; 130 interrupted. An empty
+diff is valid and matches only instructions with `empty_diff: true`.
 
 ## Output
 
@@ -186,8 +201,15 @@ matches only instructions with `empty_diff: true`.
    "total": 1}],
  "findings": [{"id": "everything", "file": ".instructions/everything.md",
    "code": "broad", "detail": "glob **"}],
- "skipped": []}
+ "skipped": [],
+ "errors": [],
+ "not_checked": []}
 ```
+
+`errors` lists instructions that could not be run, as `id`, `file` and `detail`; the others still
+run and the exit code is 2. `not_checked` lists content that no pattern saw, as `id`, `path` and
+`reason`; it does not change the exit code. A matched line longer than 200 characters is shown as
+the part around the match, with `...` where it was cut.
 
 A path-only hit has `null` for `side`, `line`, `pattern` and `text`; an `always` instruction has an
 empty `why`. A match made only from paths, because `--changed-files` was used, has
@@ -209,6 +231,8 @@ Dependencies point one way: `instructions` and `diff` import no sibling, `match`
 `lint` imports those three, `cli` imports all.
 
 The diff parser counts hunk lines, so changed text starting `++` is not read as a header.
+Submodule rows from `--submodule=log` and `=diff` count as a change to that path. Path prefixes
+it does not recognise are an error, so run Git with `--src-prefix=a/ --dst-prefix=b/`.
 In `git format-patch` output it skips each commit message. The diff starts at the first
 `diff --git` line that has a Git header after it and a diffstat before it, or, with no
 diffstat, just a Git header after it. So with `--no-stat`, a whole diff quoted in a message
@@ -219,8 +243,9 @@ It decodes Git's quoted paths and rejects combined (merge) diffs.
 
 Python `re` has no timeout, so each search runs under a CPU-time
 limit (a search over a file's joined lines gets five times as long) on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are
-refused, which misses some slow patterns. Either case is an error with exit code 2, never a
-silent non-match. Trust instruction files as you trust code.
+refused, which misses some patterns that run for ever, such as `(a|a)*b`. Either case is an error
+with exit code 2, never a silent non-match. A signal does not interrupt every search promptly,
+which is why long lines are cut. Trust instruction files as you trust code.
 
 ## Later, not in the first version
 

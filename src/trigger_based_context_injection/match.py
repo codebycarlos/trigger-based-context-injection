@@ -3,8 +3,9 @@
 Python's ``re`` has no timeout, so one bad pattern can backtrack for hours. Every
 search here runs under a CPU-time watchdog where the platform has one (Unix, main
 thread). Elsewhere, patterns with a risky shape are refused before they run; that
-check is a heuristic and misses some slow patterns. Either way the result is a
-MatchError, never an instruction that silently stops matching.
+check is a heuristic and misses some patterns that run for ever, such as `(a|a)*b`.
+Signals do not interrupt every search promptly, so only the first MAX_LINE characters
+of a line are searched, and the cut is reported.
 """
 
 from __future__ import annotations
@@ -29,6 +30,10 @@ except ImportError:
 # CPU seconds. A single search is stopped after between one and two of these.
 SEARCH_BUDGET = 1.0
 TEXT_TICKS = 5  # a search over all of a file's lines gets this many budgets
+MAX_LINE = 10_000  # characters of a line that are searched; bounds quadratic patterns
+MAX_TEXT = 200  # characters of a matched line that are reported
+UNREADABLE = "binary or UTF-16 content, so patterns could not be tested"
+CUT = "only the first {:,} characters of each long line were searched".format(MAX_LINE)
 
 Result = TypeVar("Result")
 
@@ -56,6 +61,7 @@ class Trace:
     # None if it applied, else "others", "paths", "exclude", "patterns" or "unless"
     failed: Optional[str]
     unchecked: bool = False  # applied on its path alone; the lines are unknown
+    gap: Optional[str] = None  # why some content went unsearched
 
     @property
     def applies(self) -> bool:
@@ -143,8 +149,18 @@ class _Watchdog:
         finally:
             self.current = None
 
-    def search(self, pattern: Pattern[str], text: str) -> bool:
-        return self.run(pattern, lambda: pattern.search(text) is not None)
+    def search(self, pattern: Pattern[str], text: str) -> Optional["re.Match[str]"]:
+        # `run` without the extra calls: this is the hot path, once per line and pattern.
+        if not self.armed and _is_risky(pattern.pattern, pattern.flags):
+            self.run(pattern, lambda: None)  # raises
+        self.count += 1
+        self.stalled = 0
+        self.ticks = 1
+        self.current = pattern
+        try:
+            return pattern.search(text)
+        finally:
+            self.current = None
 
 
 @contextmanager
@@ -174,39 +190,53 @@ def _matching_glob(globs: Sequence[Glob], path: str) -> Optional[Glob]:
     return next((glob for glob in globs if glob.matches(path)), None)
 
 
-def _line_pattern(instruction: Instruction, line: Line, dog: _Watchdog) -> Tuple[Optional[str], bool]:
-    """Return (first pattern that hits the line, whether `unless` cancelled it)."""
+def _excerpt(text: str, position: int) -> str:
+    """The part of a long line around the match, with "..." where it was cut."""
+    if len(text) <= MAX_TEXT:
+        return text
+    start = max(0, min(position - MAX_TEXT // 4, len(text) - MAX_TEXT))
+    end = start + MAX_TEXT
+    return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
+def _line_pattern(
+    instruction: Instruction, line: Line, dog: _Watchdog
+) -> Tuple[Optional[str], int, bool]:
+    """Return (first pattern that hits the line, where, whether `unless` cancelled it)."""
     patterns = instruction.added if line.side == "added" else instruction.removed
     for pattern in patterns:
-        if dog.search(pattern, line.text):
-            if any(dog.search(unless, line.text) for unless in instruction.unless):
-                return None, True
-            return pattern.pattern, False
-    return None, False
+        text = line.text[:MAX_LINE]
+        found = dog.search(pattern, text)
+        if found:
+            if any(dog.search(unless, text) for unless in instruction.unless):
+                return None, 0, True
+            return pattern.pattern, found.start(), False
+    return None, 0, False
 
 
 def _text_start(
     instruction: Instruction, pattern: Pattern[str], lines: Sequence[Line], dog: _Watchdog
-) -> Tuple[Optional[Line], bool]:
-    """Search the joined lines. Return (line the first standing match starts on, cancelled).
+) -> Tuple[Optional[Line], int, bool]:
+    """Search the joined lines. Return (line the first standing match starts on, where, cancelled).
 
     `unless` cancels a match when it hits any line the match covers.
     """
-    text = "\n".join(line.text for line in lines)
+    texts = [line.text[:MAX_LINE] for line in lines]
+    text = "\n".join(texts)
     starts: List[int] = [0]
-    for line in lines[:-1]:
-        starts.append(starts[-1] + len(line.text) + 1)
+    for one in texts[:-1]:
+        starts.append(starts[-1] + len(one) + 1)
 
-    def work() -> Tuple[Optional[Line], bool]:
+    def work() -> Tuple[Optional[Line], int, bool]:
         cancelled = False
         for found in pattern.finditer(text):
             first = bisect_right(starts, found.start()) - 1
             last = bisect_right(starts, max(found.start(), found.end() - 1))
-            if any(u.search(line.text) for line in lines[first:last] for u in instruction.unless):
+            if any(u.search(one) for one in texts[first:last] for u in instruction.unless):
                 cancelled = True
                 continue
-            return lines[first], cancelled
-        return None, cancelled
+            return lines[first], found.start() - starts[first], cancelled
+        return None, 0, cancelled
 
     for unless in instruction.unless:  # refuse a risky one before it runs inside `work`
         dog.run(unless, lambda: None)
@@ -220,32 +250,41 @@ def _pattern_hits(
     hits = []
     cancelled = False
     for line in change.lines:
-        pattern, was_cancelled = _line_pattern(instruction, line, dog)
+        pattern, at, was_cancelled = _line_pattern(instruction, line, dog)
         cancelled = cancelled or was_cancelled
         if pattern is not None:
-            hits.append(Hit(path, glob, line.side, line.number, pattern, line.text))
+            hits.append(Hit(path, glob, line.side, line.number, pattern, _excerpt(line.text, at)))
     for side, patterns in (("added", instruction.added_text), ("removed", instruction.removed_text)):
+        if not patterns:
+            continue
         lines = [line for line in change.lines if line.side == side]
         for one in patterns if lines else ():
-            start, was_cancelled = _text_start(instruction, one, lines, dog)
+            start, at, was_cancelled = _text_start(instruction, one, lines, dog)
             cancelled = cancelled or was_cancelled
             if start is not None:
-                hits.append(Hit(path, glob, side, start.number, one.pattern, start.text))
+                hits.append(
+                    Hit(path, glob, side, start.number, one.pattern, _excerpt(start.text, at))
+                )
     return hits, cancelled
 
 
+def _other_changed(instruction: Instruction, changes: Sequence[FileChange]) -> bool:
+    """Whether `unless_changed` rules the instruction out. Once per diff, not once per file."""
+    return bool(instruction.unless_changed) and any(
+        _matching_glob(instruction.unless_changed, path)
+        for other in changes
+        for path in other.paths
+    )
+
+
 def _evaluate(
-    instruction: Instruction, change: FileChange, changes: Sequence[FileChange], dog: _Watchdog
+    instruction: Instruction, change: FileChange, others: bool, dog: _Watchdog
 ) -> Trace:
     name = change.paths[0]
     if instruction.always:
         return Trace(name, (), None)
 
-    if any(
-        _matching_glob(instruction.unless_changed, path)
-        for other in changes
-        for path in other.paths
-    ):
+    if others:
         return Trace(name, (), "others")
 
     for path in change.paths:
@@ -272,9 +311,12 @@ def _evaluate(
         return Trace(name, (Hit(path, source),), None, unchecked=True)
 
     hits, cancelled = _pattern_hits(instruction, change, path, source, dog)
+    gap = CUT if change.longest_line > MAX_LINE else None
     if hits:
-        return Trace(name, tuple(sorted(hits, key=_hit_order)), None)
-    return Trace(name, (), "unless" if cancelled else "patterns")
+        return Trace(name, tuple(sorted(hits, key=_hit_order)), None, gap=gap)
+    if change.binary:
+        gap = UNREADABLE
+    return Trace(name, (), "unless" if cancelled else "patterns", gap=gap)
 
 
 def _hit_order(hit: Hit) -> Tuple[str, int, str]:
@@ -286,18 +328,28 @@ def evaluate_file(
 ) -> Trace:
     """`changes` is the whole diff, for conditions on other files; default just this one."""
     with _watchdog() as dog:
-        return _evaluate(instruction, change, (change,) if changes is None else changes, dog)
+        others = _other_changed(instruction, (change,) if changes is None else changes)
+        return _evaluate(instruction, change, others, dog)
 
 
-def match_instruction(instruction: Instruction, changes: Sequence[FileChange]) -> Optional[Match]:
+def match_instruction(
+    instruction: Instruction,
+    changes: Sequence[FileChange],
+    gaps: Optional[List[Tuple[str, str, str]]] = None,
+) -> Optional[Match]:
     """Return None if the instruction does not apply.
+
+    `gaps` collects (id, path, reason) for content that could not be searched.
 
     `always` applies to any non-empty diff, and with `empty_diff` to an empty one too.
     """
     if not changes and instruction.always and instruction.empty_diff:
         return Match(instruction, ())
     with _watchdog() as dog:
-        traces = [_evaluate(instruction, change, changes, dog) for change in changes]
+        others = _other_changed(instruction, changes)
+        traces = [_evaluate(instruction, change, others, dog) for change in changes]
+    if gaps is not None:
+        gaps.extend((instruction.id, t.path, t.gap) for t in traces if t.gap)
     applied = [trace for trace in traces if trace.applies]
     if not applied:
         return None
@@ -307,12 +359,28 @@ def match_instruction(instruction: Instruction, changes: Sequence[FileChange]) -
 
 
 def match_instructions(
-    instructions: Sequence[Instruction], changes: Sequence[FileChange]
+    instructions: Sequence[Instruction],
+    changes: Sequence[FileChange],
+    errors: Optional[List[Tuple[Instruction, str]]] = None,
+    gaps: Optional[List[Tuple[str, str, str]]] = None,
 ) -> Tuple[Match, ...]:
-    """Matches sorted by instruction id."""
-    ordered = sorted(instructions, key=lambda r: r.id)
-    matches = (match_instruction(instruction, changes) for instruction in ordered)
-    return tuple(match for match in matches if match is not None)
+    """Matches sorted by instruction id.
+
+    With `errors`, an instruction that cannot be run is added to it and the rest carry on.
+    Without it, MatchError is raised.
+    """
+    matches = []
+    for instruction in sorted(instructions, key=lambda r: r.id):
+        try:
+            found = match_instruction(instruction, changes, gaps)
+        except MatchError as error:
+            if errors is None:
+                raise
+            errors.append((instruction, str(error)))
+            continue
+        if found is not None:
+            matches.append(found)
+    return tuple(matches)
 
 
 def example_change(example: Example) -> FileChange:

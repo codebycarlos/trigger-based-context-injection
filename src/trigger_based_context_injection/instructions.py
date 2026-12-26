@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Pattern, Sequence, Tuple, Union
@@ -30,6 +30,10 @@ _MAX_BRACE_ALTERNATIVES = 256
 _MAX_BRACES = 32
 _MAX_GLOB_LENGTH = 500
 _PATH_KEYS = ("paths", "globs", "applyTo")
+_NULLS = ("null", "Null", "NULL", "~")
+_FOREIGN_KEY_LINE = re.compile(
+    r"""(?:"([^"]+)"|'([^']+)'|([A-Za-z_][\w-]*))[ \t]*:(?:[ \t]+(.*))?\Z"""
+)
 
 
 class InstructionError(ValueError):
@@ -46,6 +50,8 @@ class Example:
 
 def _match_segment(pattern: str, name: str) -> bool:
     """`*` and `?` within one segment, without exponential backtracking."""
+    if "*" not in pattern and "?" not in pattern:
+        return pattern == name
     p = n = 0
     star, mark = -1, 0
     while n < len(name):
@@ -65,6 +71,9 @@ def _match_segment(pattern: str, name: str) -> bool:
 
 def _match_segments(pattern: Sequence[str], names: Sequence[str]) -> bool:
     """The same walk one level up, where `**` spans any number of segments."""
+    # Most globs fail on the file name, so try that before walking the folders.
+    if pattern[-1] != "**" and not _match_segment(pattern[-1], names[-1]):
+        return False
     p = n = 0
     star, mark = -1, 0
     while n < len(names):
@@ -166,8 +175,7 @@ def parse_frontmatter(source: str) -> Dict[str, Value]:
             raise InstructionError("cannot read frontmatter line: %r" % line)
         key, raw = found.group(1), (found.group(2) or "").strip()
         if key not in _KEYS:
-            closest = difflib.get_close_matches(key, _KEYS, n=1, cutoff=0.0)[0]
-            raise InstructionError("unknown key %r, did you mean %r?" % (key, closest))
+            raise InstructionError("unknown key %r, %s" % (key, _key_hint(key)))
         if key in result:
             raise InstructionError("duplicate key %r" % key)
         if raw.startswith("["):
@@ -195,6 +203,15 @@ def parse_frontmatter(source: str) -> Dict[str, Value]:
                 raise InstructionError("key %r has no value" % key)
             result[key] = items
     return result
+
+
+def _key_hint(key: str) -> str:
+    import difflib  # only needed for a mistake, and slow to import
+
+    if key in _PATH_KEYS:
+        return "did you mean 'paths'?"
+    close = difflib.get_close_matches(key, _KEYS, n=1)
+    return "did you mean %r?" % close[0] if close else "use one of: " + ", ".join(_KEYS)
 
 
 def _is_blank(line: str) -> bool:
@@ -243,10 +260,14 @@ def _inline_list(raw: str) -> List[str]:
 
 
 def parse_foreign_frontmatter(source: str) -> Dict[str, Value]:
-    """Parse another tool's frontmatter leniently."""
+    """Parse another tool's frontmatter leniently.
+
+    A path value that cannot be read raises InstructionError: it must not look absent.
+    """
     result: Dict[str, Value] = {}
     open_key = None
-    for line in source.split("\n"):
+    rows = iter(source.split("\n"))
+    for line in rows:
         line = line.rstrip()
         if _is_blank(line):
             continue
@@ -256,18 +277,29 @@ def parse_foreign_frontmatter(source: str) -> Dict[str, Value]:
             items = existing if isinstance(existing, list) else []
             raw = (item.group(2) or "").strip()
             if open_key in _PATH_KEYS:
-                items.extend(_path_list(raw))
+                items.extend(_path_list("" if _strip_comment(raw) in _NULLS else raw))
             else:
-                items.append(_unquote(raw))
+                items.append(_unquote(_strip_comment(raw)))
             result[open_key] = items
             continue
-        found = _KEY_LINE.match(line)
+        found = _FOREIGN_KEY_LINE.match(line)
         if not found:
             open_key = None
             continue
-        key, raw = found.group(1), (found.group(2) or "").strip()
+        key = found.group(1) or found.group(2) or found.group(3)
+        raw = _strip_comment((found.group(4) or "").strip())
         if key in _PATH_KEYS:
-            raw = _strip_comment(raw)
+            if raw.startswith("["):
+                while raw.count("[") > raw.count("]"):
+                    following = next(rows, None)
+                    if following is None:
+                        raise InstructionError("the list for %r is not closed" % key)
+                    raw += " " + _strip_comment(following.strip())
+                raw = raw.rstrip()
+            elif raw.startswith(("|", ">")):
+                raise InstructionError("write %r on one line or as a list" % key)
+            elif raw in _NULLS:
+                raw = ""
         open_key = None if raw else key
         if not raw:
             result[key] = ""
@@ -340,12 +372,17 @@ def compile_glob(source: str) -> Glob:
         raise InstructionError("glob is longer than %d characters" % _MAX_GLOB_LENGTH)
     if source.count("{") > _MAX_BRACES:
         raise InstructionError("more than %d braces in glob %r" % (_MAX_BRACES, source))
-    pattern = source
+    alternatives = [_anchored(one, source) for one in _expand_braces(source, source)]
+    return Glob(source, tuple(_segments(one) for one in alternatives))
+
+
+def _anchored(pattern: str, source: str) -> str:
+    """One brace alternative without its leading "/" or "./"."""
     while pattern.startswith(("/", "./")):
         pattern = pattern[pattern.index("/") + 1 :]
-    if not pattern or pattern.endswith("/"):
+    if not pattern or any(part in ("", ".", "..") for part in pattern.split("/")):
         raise InstructionError("glob %r matches no file" % source)
-    return Glob(source, tuple(_segments(one) for one in _expand_braces(pattern, source)))
+    return pattern
 
 
 def _segments(pattern: str) -> Tuple[str, ...]:
@@ -445,6 +482,10 @@ def parse_instruction(
     if switches["empty_diff"] and not always:
         raise InstructionError("'empty_diff' needs 'always: true'")
 
+    for key in _TRIGGER_KEYS:
+        if key in data and not lists[key]:
+            raise InstructionError("%r is empty; remove it or give it a value" % key)
+
     patterned = any(lists[key] for key in _PATTERN_KEYS)
     if always:
         clashes = [key for key in _TRIGGER_KEYS if key in data]
@@ -493,12 +534,24 @@ def parse_instruction(
     )
 
 
+# Removed before looking for syntax that Python 3.9 rejects and later versions accept.
+_CLASS_OR_ESCAPE = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", re.DOTALL)
+_NEW_SYNTAX = re.compile(r"(?:[*+?]|\{\d*,?\d*\})\+|\(\?>")
+
+
 def _compile_patterns(sources: Sequence[str], flags: int) -> Tuple[Pattern[str], ...]:
     compiled = []
     for source in sources:
         try:
-            compiled.append(re.compile(source, flags))
-        except (re.error, ValueError, OverflowError, RecursionError) as error:
+            with warnings.catch_warnings():
+                # Python 3.9 and 3.10 only warn about a flag such as `(?i)` mid-pattern.
+                warnings.simplefilter("error", DeprecationWarning)
+                compiled.append(re.compile(source, flags))
+            if _NEW_SYNTAX.search(_CLASS_OR_ESCAPE.sub("_", source)):
+                raise ValueError("possessive repeats and atomic groups need Python 3.11")
+        except (
+            re.error, ValueError, OverflowError, RecursionError, DeprecationWarning
+        ) as error:
             raise InstructionError("bad regex %r: %s" % (source, error)) from None
     return tuple(compiled)
 
@@ -513,22 +566,27 @@ def _foreign_instruction(
     else:
         sources = _split_commas(value) if isinstance(value, str) else []
 
+    everything = len(sources) == 1 and sources[0] in ("**", "**/*")
     if format == "claude":
         always = key not in data
     elif format == "cursor":
-        always = str(data.get("alwaysApply", "")).lower() == "true"
+        always = str(data.get("alwaysApply", "")).lower() == "true" or everything
     else:
-        always = sources == ["**"]
+        always = everything
     if not always and not sources:
         return SkippedInstruction(instruction_id, file, "no %s, so there is no path to match" % key)
 
     globs = []
     for source in [] if always else sources:
-        # A leading "/" has a "/", so `/*.md` stays in the root in every format.
-        if "/" not in source:
-            globs.append(Glob(source, compile_glob("**/" + source).alternatives))
-        else:
-            globs.append(compile_glob(source))
+        glob = compile_glob(source)
+        # Copilot reads `*.py` as the current folder only. Elsewhere a name with no "/" is
+        # found at any depth. A leading "/" has a "/", so `/*.md` stays in the root.
+        if format != "copilot":
+            anywhere: List[Tuple[str, ...]] = []
+            for one in _expand_braces(source, source):
+                anywhere += compile_glob(one if "/" in one else "**/" + one).alternatives
+            glob = Glob(source, tuple(anywhere))
+        globs.append(glob)
     description = data.get("description", "")
     return Instruction(
         id=instruction_id,

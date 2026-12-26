@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import List, Pattern, Sequence, Tuple
 
-from .match import _watchdog, evaluate_file, example_change, match_instruction
+from .match import MatchError, _watchdog, evaluate_file, example_change, match_instruction
 from .instructions import Glob, Instruction, InstructionSet
 
 CODES = ("invalid", "broad", "narrow", "untested", "failed")
@@ -26,7 +26,7 @@ CODE_SUFFIXES = tuple(
     ".py .js .jsx .ts .tsx .go .java .rs .rb .sql .sh .html .css .json .yml .yaml .md".split()
 )
 BROAD_SHARE = 0.20  # a pattern hitting more than this share of CORPUS is broad
-# Invented lines in several languages; blank lines are tested separately.
+# Invented lines in several languages.
 CORPUS: Tuple[str, ...] = (
     'import os',
     'import sys',
@@ -190,7 +190,7 @@ def _broad_text(patterns: Sequence[Pattern[str]]) -> List[str]:
     details = []
     with _watchdog() as dog:
         for pattern in patterns:
-            share = sum(dog.search(pattern, window) for window in windows) / len(windows)
+            share = sum(bool(dog.search(pattern, window)) for window in windows) / len(windows)
             if share > WINDOW_SHARE:
                 details.append(
                     "pattern %s matches %.0f%% of runs of %d ordinary code lines"
@@ -329,5 +329,8 @@ def lint_instructions(instruction_set: InstructionSet) -> Tuple[Finding, ...]:
     """Findings for all instructions, broken ones as `invalid`, sorted by id, code, detail."""
     findings = [Finding(b.id, b.file, "invalid", b.error) for b in instruction_set.broken]
     for instruction in instruction_set.instructions:
-        findings.extend(lint_instruction(instruction))
+        try:
+            findings.extend(lint_instruction(instruction))
+        except MatchError as error:
+            findings.append(_finding(instruction, "invalid", str(error)))
     return tuple(sorted(findings, key=lambda f: (f.id, f.code, f.detail)))

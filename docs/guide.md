@@ -7,7 +7,7 @@ Trigger-based context injection picks the instructions a diff triggers.
 Install a released version, so an update can't change things under you:
 
 ```sh
-pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.1.0
+pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.2.0
 ```
 
 [Releases](https://github.com/codebycarlos/trigger-based-context-injection/releases) lists the versions.
@@ -48,7 +48,10 @@ for `main`. If git is set to always use colour, run `git diff --no-color HEAD`.
 |---|---|
 | 0 | No linter findings, whether or not anything matched |
 | 1 | At least one linter finding |
-| 2 | It could not run: bad usage, bad diff, or a missing, empty or linked instructions folder |
+| 2 | It could not finish: bad usage, bad diff, an instruction that could not run, or a missing, empty or linked instructions folder |
+
+If your Git settings change the path prefixes, add `--src-prefix=a/ --dst-prefix=b/`. Add
+`--text` if a `-diff` attribute hides files.
 
 A pipe hides a failed `git diff`, which then looks like an empty diff, so scripts need
 `set -o pipefail`.
@@ -133,6 +136,8 @@ untested  untested: no skip example  [examples/weak-instructions/untested.md]
   does not matter or miss one that does.
 - The linter's judgements are estimates. It does not measure triggers against your
   repository.
+- Patterns cannot read binary or UTF-16 files, and see only the first 10,000 characters of a
+  line. Both are listed under `Not checked:`.
 - A new file that Git does not track yet is not in `git diff HEAD`.
 - A regular expression that backtracks too long stops the run. This protection is partial
   outside Unix, so trust instruction files as you trust code.

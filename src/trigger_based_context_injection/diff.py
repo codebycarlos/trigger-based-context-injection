@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from typing import List, Optional, Tuple
 
-_HUNK = re.compile(r"@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@")
+# Ten digits at most: a longer number is not a diff, and `int` refuses very long ones.
+_HUNK = re.compile(r"@@ -([0-9]{1,10})(?:,([0-9]{1,10}))? \+([0-9]{1,10})(?:,([0-9]{1,10}))? @@")
+# How `--submodule=log` and `=diff` announce a submodule, with no `diff --git` line.
+_SUBMODULE = re.compile(r"Submodule (.+?) [0-9a-f]+\.{2,3}[0-9a-f]+(?: \([^)]*\))?:?$")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _ESCAPE = re.compile(rb"\\([0-3][0-7]{2}|.)", re.DOTALL)
 _ESCAPES = {
@@ -52,6 +56,10 @@ class FileChange:
         """Distinct paths, new path first."""
         found = (self.new_path, self.old_path)
         return tuple(dict.fromkeys(p for p in found if p is not None))
+
+    @cached_property
+    def longest_line(self) -> int:
+        return max((len(line.text) for line in self.lines), default=0)
 
 
 def decode_path(token: str) -> str:
@@ -145,6 +153,7 @@ class _File:
         self.hunks = 0
         self.renamed = False  # names came from `rename` or `copy` lines
         self.noprefix = False  # the `diff --git` line shows diff.noprefix
+        self.unknown_prefix = False  # two names that differ by something unrecognised
 
     def finish(self) -> FileChange:
         old = None if self.added_file else self.old
@@ -155,7 +164,14 @@ class _File:
             raise DiffError(f"nothing follows the header for {new or old}")
         if self.named and not self.hunks:
             raise DiffError(f"no hunks for {new or old}")
-        return FileChange(old, new, tuple(self.lines), self.binary)
+        if self.git and self.unknown_prefix and not self.renamed:
+            raise DiffError(
+                f"cannot tell the path prefixes of {new or old}; "
+                "run Git with --src-prefix=a/ --dst-prefix=b/"
+            )
+        # NUL means binary or UTF-16 content shown as text, which patterns cannot read.
+        binary = self.binary or any("\x00" in line.text for line in self.lines)
+        return FileChange(old, new, tuple(self.lines), binary)
 
 
 def _without_bom(text: str, number: int) -> str:
@@ -266,6 +282,13 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
             rest = row[len("diff --git "):]
             current = _File(True, *_git_line_paths(rest))
             current.noprefix = _is_noprefix(rest)
+            # Quoted names are left to the `---` lines; the pair above handles them.
+            names = [] if '"' in rest else rest.split(" ")
+            current.unknown_prefix = (
+                len(names) == 2
+                and names[0] != names[1]
+                and _strip_prefixes(*names) == (names[0], names[1])
+            )
         elif row.startswith("--- ") and following.startswith("+++ "):
             third = rows[index + 2] if index + 2 < len(rows) else ""
             opens_git = current is not None and current.git and not current.named
@@ -281,6 +304,8 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
                     current.new = None if new == _DEV_NULL else new
                 else:
                     current.old, current.new = _strip_prefixes(old, new)
+                    if old != new and (current.old, current.new) == (old, new) and _DEV_NULL not in (old, new):
+                        current.unknown_prefix = True
                 current.named = current.described = True
                 index += 2
                 continue
@@ -289,6 +314,10 @@ def parse_diff(text: str) -> Tuple[FileChange, ...]:
                 raise DiffError(f"hunk without file headers on line {index + 1}")
             index = _read_hunk(rows, index, current)
             continue
+        elif _SUBMODULE.match(row):
+            close()
+            name = _SUBMODULE.match(row).group(1)  # type: ignore[union-attr]
+            changes.append(FileChange(name, name))
         elif row.startswith("Binary files ") and row.endswith(" differ"):
             if current is None or not current.git:
                 close()

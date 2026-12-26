@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from . import __version__
 from .diff import DiffError, FileChange, parse_diff, parse_path_list
-from .lint import Finding, lint_instructions
-from .match import Match, Trace, evaluate_file, match_instructions
-from .instructions import InstructionError, InstructionSet, SkippedInstruction, load_instructions
+from .lint import Finding, lint_instruction, lint_instructions
+from .match import MAX_LINE, Match, Trace, evaluate_file, match_instructions
+from .instructions import (
+    Instruction,
+    InstructionError,
+    InstructionSet,
+    SkippedInstruction,
+    load_instructions,
+)
 
 DEFAULT_INSTRUCTIONS = ".instructions"
 MAX_HITS = 5
@@ -47,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="trigger-based-context-injection",
         description="Which written instructions apply to this diff, and why.",
     )
+    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     commands = parser.add_subparsers(dest="command", metavar="command")
     commands.required = True
 
@@ -73,6 +80,13 @@ def read_diff(path: Optional[str]) -> str:
     """Read the named file, or stdin when path is None or "-"."""
     # Bytes, so that newline translation never splits a changed line at a bare "\r".
     if path is None or path == "-":
+        if sys.stdin is None:
+            raise DiffError("standard input is closed")
+        if sys.stdin.isatty():
+            raise DiffError(
+                "nothing on standard input; pipe a diff into this command, "
+                "for example: git diff HEAD | trigger-based-context-injection check"
+            )
         buffer = getattr(sys.stdin, "buffer", None)
         if buffer is None:
             return sys.stdin.read()
@@ -93,6 +107,8 @@ def to_report(
     findings: Sequence[Finding],
     skipped: Sequence[SkippedInstruction],
     include_body: bool = False,
+    errors: Sequence[Tuple[Instruction, str]] = (),
+    gaps: Sequence[Tuple[str, str, str]] = (),
 ) -> Dict[str, Any]:
     """The versioned JSON structure from the spec."""
     matched: List[Dict[str, Any]] = []
@@ -126,6 +142,11 @@ def to_report(
             {"id": f.id, "file": f.file, "code": f.code, "detail": f.detail} for f in findings
         ],
         "skipped": [{"id": s.id, "file": s.file, "reason": s.reason} for s in skipped],
+        "errors": [{"id": i.id, "file": i.file, "detail": detail} for i, detail in errors],
+        "not_checked": [
+            {"id": identifier, "path": path, "reason": reason}
+            for identifier, path, reason in sorted(set(gaps))
+        ],
     }
 
 
@@ -188,27 +209,69 @@ def render_text(report: Dict[str, Any]) -> str:
         out.append("Skipped:")
         out.extend(_clean("  %(id)s: %(reason)s  [%(file)s]" % s) for s in report["skipped"])
         out.append("")
+    if report.get("errors"):
+        out.append("Could not run:")
+        out.extend(_clean("  %(id)s: %(detail)s  [%(file)s]" % e) for e in report["errors"])
+        out.append("")
+    if report.get("not_checked"):
+        out.append("Not checked:")
+        out.extend(_clean("  %(id)s: %(path)s: %(reason)s" % n) for n in report["not_checked"])
+        out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def _tried(instruction: Instruction, change: FileChange, name: str) -> str:
+    """What a failed condition was tested against."""
+    if name == "others":
+        return "the diff changes a file matching " + ", ".join(
+            g.source for g in instruction.unless_changed
+        )
+    paths = " and ".join(change.paths)
+    if name == "paths":
+        return "%s matches none of: %s" % (paths, ", ".join(g.source for g in instruction.paths))
+    if name == "exclude":
+        return "%s is excluded by: %s" % (paths, ", ".join(g.source for g in instruction.exclude))
+    if name == "unless":
+        return "every hit was cancelled by: " + ", ".join(p.pattern for p in instruction.unless)
+    tried = []
+    for side, patterns in (
+        ("added", instruction.added + instruction.added_text),
+        ("removed", instruction.removed + instruction.removed_text),
+    ):
+        if patterns:
+            count = sum(1 for line in change.lines if line.side == side)
+            tried.append(
+                "none of %d %s lines match: %s"
+                % (count, side, ", ".join(p.pattern for p in patterns))
+            )
+    return "; ".join(tried)
+
+
 def render_explain(
-    instruction_id: str, traces: Sequence[Trace], names: Sequence[str] = CONDITIONS[1:]
+    instruction_id: str,
+    traces: Sequence[Trace],
+    names: Sequence[str] = CONDITIONS[1:],
+    reasons: Sequence[str] = (),
 ) -> str:
     out = [_clean("Instruction %s" % instruction_id)]
     if not traces:
         out.append("The diff is empty, so nothing can match.")
-    for trace in traces:
+    for number, trace in enumerate(traces):
         verdict = "applies" if trace.failed is None else "does not apply"
         out.extend(["", _clean("%s: %s" % (trace.path, verdict))])
         status = "pass"
         for name in names:
             if name == trace.failed:
                 out.append("  %-8s  FAILED (first failure)" % name)
+                if reasons:
+                    out.append(_clean("            " + reasons[number]))
                 status = "not reached"
             else:
                 out.append("  %-8s  %s" % (name, status))
         if trace.unchecked:
             out.append("  lines not checked: only paths were given")
+        if trace.gap:
+            out.append("  not checked: " + trace.gap)
         if trace.failed is None:
             out.extend(
                 _hit_line(vars(hit)) for hit in trace.hits[:MAX_HITS] if hit.line is not None
@@ -234,13 +297,19 @@ def _emit(report: Dict[str, Any], output_format: str) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     instruction_set = _load(args)
     changes = read_changes(args)
+    errors: List[Tuple[Instruction, str]] = []
+    gaps: List[Tuple[str, str, str]] = []
+    matches = match_instructions(instruction_set.instructions, changes, errors, gaps)
     report = to_report(
-        match_instructions(instruction_set.instructions, changes),
+        matches,
         lint_instructions(instruction_set),
         instruction_set.skipped,
         include_body=args.body,
+        errors=errors,
+        gaps=gaps,
     )
-    return _emit(report, args.format)
+    status = _emit(report, args.format)
+    return EXIT_USAGE if errors else status
 
 
 def cmd_lint(args: argparse.Namespace) -> int:
@@ -262,9 +331,13 @@ def cmd_lint(args: argparse.Namespace) -> int:
 def cmd_explain(args: argparse.Namespace) -> int:
     instruction_set = _load(args)
     instruction_id = args.instruction_id
-    report = to_report((), lint_instructions(instruction_set), ())
-    findings = [f for f in report["findings"] if f["id"] == instruction_id]
     instruction = next((r for r in instruction_set.instructions if r.id == instruction_id), None)
+    # Only this instruction is linted, so another one's slow pattern cannot get in the way.
+    one = InstructionSet(
+        (), tuple(b for b in instruction_set.broken if b.id == instruction_id), ()
+    )
+    linted = lint_instructions(one) + (lint_instruction(instruction) if instruction else ())
+    findings = to_report((), linted, ())["findings"]
     if instruction is None:
         for skipped in instruction_set.skipped:
             if skipped.id == instruction_id:
@@ -274,6 +347,8 @@ def cmd_explain(args: argparse.Namespace) -> int:
         if not any(broken.id == instruction_id for broken in instruction_set.broken):
             known = [r.id for r in instruction_set.instructions]
             known += [b.id for b in instruction_set.broken]
+            import difflib  # only needed for a mistake, and slow to import
+
             close = difflib.get_close_matches(instruction_id, known, n=1)
             hint = ", did you mean %s?" % close[0] if close else ""
             raise InstructionError("unknown instruction %s%s" % (instruction_id, hint))
@@ -284,7 +359,11 @@ def cmd_explain(args: argparse.Namespace) -> int:
         if not changes and instruction.empty_diff:
             sys.stdout.write("Instruction %s\nApplies: it asks to run on an empty diff.\n" % instruction_id)
         else:
-            sys.stdout.write(render_explain(instruction_id, traces, names))
+            reasons = [
+                _tried(instruction, change, trace.failed) if trace.failed else ""
+                for change, trace in zip(changes, traces)
+            ]
+            sys.stdout.write(render_explain(instruction_id, traces, names, reasons))
     if findings:
         sys.stdout.write("\nFindings:\n" + "\n".join(map(_finding_line, findings)) + "\n")
     return EXIT_FINDINGS if findings else EXIT_OK
@@ -302,5 +381,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         return args.run(args)
     except (InstructionError, DiffError, OSError, UnicodeError) as error:
-        sys.stderr.write("trigger-based-context-injection: %s\n" % _clean(str(error)))
-        return EXIT_USAGE
+        return _fail(str(error), EXIT_USAGE)
+    except KeyboardInterrupt:
+        return _fail("interrupted", 130)
+    except Exception as error:  # exit 1 means findings, so a crash must not use it
+        return _fail("internal error: %s: %s" % (type(error).__name__, error), EXIT_USAGE)
+
+
+def _fail(message: str, status: int) -> int:
+    if sys.stderr is not None:
+        sys.stderr.write("trigger-based-context-injection: %s\n" % _clean(message))
+    return status
