@@ -1,7 +1,7 @@
 # Trigger-based context injection
 
-**This is a technique for giving an AI model only the instructions that matter for the change you
-just made.**
+**This is a technique for giving an AI model only the instructions that matter for a change, such
+as one you're asking it to review.**
 
 ## The problem
 
@@ -33,12 +33,24 @@ same file can get different instructions. It also tells you why each one was pic
 
 ## What you could use it for
 
-- A database change adds `DROP COLUMN` -> ask how the data would be restored.
-- A test loses an assertion (a check) -> ask why.
-- A recipe adds nuts -> name the allergen.
-- A price list changes -> say whether VAT is included.
+The main use is making sure a skill or agent is given your rules for the change in front of it, such
+as a code review.
 
-There are more in the [example instructions](examples/instructions/).
+Without this, a review skill can load every rule, or hope the model picks the right ones to read.
+With it, code checks the diff and hands the model each rule whose trigger matches.
+
+For example, you ask for a review of a change that drops a database column and removes an assertion
+(a check) from a test:
+
+1. The review skill runs the check on the diff.
+2. The check matches the rules for destructive SQL and removed assertions.
+3. The model reviews the change with those rules in front of it, and names the rule behind each
+   point.
+
+The Claude Code plugin includes this as a
+[review skill](integrations/claude-code/skills/review-with-instructions/SKILL.md), and a hook that
+gives Claude the matching rules while it edits. The [example instructions](examples/instructions/)
+show more rules.
 
 ## Getting started
 
