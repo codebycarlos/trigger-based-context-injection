@@ -1,7 +1,7 @@
 # Example GitHub Actions workflow, inactive where it is.
 # To use it:
 #   - copy it to .github/workflows/trigger-based-context-injection.yml beside your instructions
-#   - change v0.1.0 below to the release you want
+#   - change v0.2.0 below to the release you want
 #
 # The pull request supplies the instructions: advice, not a security control.
 name: trigger-based-context-injection
@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
 
       - name: Install a released version
-        run: pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.1.0
+        run: pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.2.0
 
       - name: Which instructions apply to this pull request
         shell: bash
@@ -31,7 +31,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git diff --no-color --no-ext-diff --find-renames --submodule=short \
+          git diff --no-color --no-ext-diff --no-textconv --text --find-renames --submodule=short \
+            --src-prefix=a/ --dst-prefix=b/ \
             "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pr.diff"
 
           status=0

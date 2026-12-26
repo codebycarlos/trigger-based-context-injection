@@ -1,72 +1,71 @@
 #!/usr/bin/env python3
 """Claude Code PostToolUse hook: tell the assistant which instructions its edit triggers.
 
-It diffs the edited file against HEAD, runs `trigger-based-context-injection check` on that diff and
-returns the matching instructions as extra context. It never blocks a tool call.
+It diffs the edited file against HEAD, checks that diff and returns the matching instructions as
+extra context. It never blocks a tool call. A failure is reported in `systemMessage`.
 
-The plugin's hooks.json runs it. It uses the `trigger-based-context-injection` command on your PATH.
+The plugin's hooks.json runs it. It runs the check in its own process when the package can be
+imported, and otherwise uses the `trigger-based-context-injection` command on your PATH.
 Environment variables:
-  TRIGGER_BASED_CONTEXT_INJECTION_HOME   a checkout to run instead of the installed command
+  TRIGGER_BASED_CONTEXT_INJECTION_HOME   a checkout to run instead of the installed package
   TRIGGER_BASED_CONTEXT_INJECTION_INSTRUCTIONS  instructions directory, relative to the repository root
                    (default: .instructions)
 """
 
-from __future__ import annotations
-
-import json
 import os
-import shutil
-import subprocess
 import sys
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+
+# Before any other import: an empty PYTHONPATH entry puts the working directory on sys.path,
+# and a file there named after a standard module must not run.
+_HERE = os.getcwd()
+sys.path[:] = [p for p in sys.path if p and os.path.abspath(p) != _HERE]
+
+import json  # noqa: E402
 
 MAX_CONTEXT = 8000
 TIMEOUT = 10
-
-# Drops the working directory from sys.path, so that files in the repository
-# being edited cannot shadow the package or the standard library.
-BOOTSTRAP = """import sys
-sys.path[:] = [p for p in sys.path if p]
-sys.path.insert(0, sys.argv.pop(1) + "/src")
-from trigger_based_context_injection.cli import main
-raise SystemExit(main())"""
 
 DIFF_FLAGS = [
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
+    "--text",  # or a `-diff` attribute would hide every line
     "--submodule=short",
     "--src-prefix=a/",
     "--dst-prefix=b/",
 ]
 
 
-def git(cwd: Path, *args: str) -> "subprocess.CompletedProcess[bytes]":
+def git(cwd, *args, literal=True):
+    import subprocess
+
+    # So a name such as `a[1].py` is a file, not a pattern. `check-ignore` refuses the option.
+    options = ["--literal-pathspecs"] if literal else []
+    # Without this setting, `git diff` rewrites the index.
+    options += ["-c", "diff.autoRefreshIndex=false"]
     return subprocess.run(
-        ["git", "--literal-pathspecs", *args],
+        ["git", *options, *args],
         cwd=cwd,
         capture_output=True,
         timeout=TIMEOUT,
     )
 
 
-def succeeds(cwd: Path, *args: str) -> bool:
+def succeeds(cwd, *args):
     return git(cwd, *args).returncode == 0
 
 
-def file_diff(root: Path, name: str) -> bytes:
+def file_diff(root, name):
     """The file's diff against HEAD, empty when there is nothing to check."""
     tracked = succeeds(root, "ls-files", "--error-unmatch", "--", name)
     if not tracked:
-        if succeeds(root, "check-ignore", "--quiet", "--", name):
+        if git(root, "check-ignore", "--quiet", "--", name, literal=False).returncode == 0:
             return b""
 
     has_head = succeeds(root, "rev-parse", "--verify", "--quiet", "HEAD")
-    comparable = tracked and has_head
-    if comparable:
+    if tracked and has_head:
         result = git(root, "diff", *DIFF_FLAGS, "HEAD", "--", name)
-        expected: Tuple[int, ...] = (0,)
+        expected = (0,)
     else:
         # A new file. `--no-index` exits 1 when the two sides differ.
         result = git(root, "diff", "--no-index", *DIFF_FLAGS, "--", os.devnull, name)
@@ -76,79 +75,157 @@ def file_diff(root: Path, name: str) -> bytes:
     return result.stdout
 
 
-def tool() -> List[str]:
+def check_in_process(root, instructions, diff):
+    """The report from the imported package, or None if it cannot be imported."""
     home = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_HOME")
     if home:
-        return [sys.executable, "-c", BOOTSTRAP, home]
+        sys.path.insert(0, os.path.join(os.path.abspath(home), "src"))
+    try:
+        from trigger_based_context_injection import cli, diff as diffs, lint, match
+    except ImportError:
+        if home:
+            raise
+        return None
+    from pathlib import Path
+
+    os.chdir(root)  # instruction paths are relative to the repository
+    loaded = cli.load_instructions([Path(instructions)])
+    changes = diffs.parse_diff(diff.decode("utf-8", "replace"))
+    errors, gaps = [], []
+    matches = match.match_instructions(loaded.instructions, changes, errors, gaps)
+    # Broken instructions only: linting the rest is for `check` and `lint`, not every edit.
+    broken = [lint.Finding(b.id, b.file, "invalid", b.error) for b in loaded.broken]
+    return cli.to_report(matches, broken, loaded.skipped, True, errors, gaps)
+
+
+def check_with_command(root, instructions, diff):
+    import shutil
+    import subprocess
+
     command = shutil.which("trigger-based-context-injection")
     if not command:
         raise RuntimeError("the trigger-based-context-injection command is not on your PATH")
-    return [command]
-
-
-def matched_instructions(root: Path, instructions: str, diff: bytes) -> List[Dict[str, Any]]:
     result = subprocess.run(
-        [*tool(), "check", "--instructions", instructions, "--format", "json", "--body"],
+        [command, "check", "--instructions", instructions, "--format", "json", "--body"],
         cwd=root,
         input=diff,
         capture_output=True,
         timeout=TIMEOUT,
     )
-    # 1 means lint findings; the matches are still valid.
-    reported = result.returncode in (0, 1) and bool(result.stdout)
-    if not reported:
+    # 1 means findings and 2 can mean one instruction failed; both still print a report.
+    if result.returncode not in (0, 1, 2) or not result.stdout:
         raise RuntimeError(result.stderr.decode("utf-8", "replace").strip())
-    return json.loads(result.stdout)["matched"]
+    return json.loads(result.stdout)
 
 
-def describe(name: str, matched: List[Dict[str, Any]]) -> str:
-    parts = [f"Written instructions that apply to the changes in {name}:"]
+def clean(value):
+    """Escape control characters, so a file name cannot forge a heading."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(value))
+
+
+def problems(report):
+    found = [
+        "%s is invalid and was not checked: %s" % (f["id"], f["detail"])
+        for f in report["findings"]
+        if f["code"] == "invalid"
+    ]
+    found += ["%s could not run: %s" % (e["id"], e["detail"]) for e in report.get("errors", [])]
+    return [clean(one) for one in found]
+
+
+def describe(name, report):
+    """Every match and problem first, then as many instruction bodies as fit."""
+    matched = report["matched"]
+    gaps = [
+        clean("%s was not fully checked: %s" % (g["id"], g["reason"]))
+        for g in report.get("not_checked", [])
+    ]
+    notes = problems(report) + gaps
+    if not matched and not notes:
+        return None
+    parts = [clean("Written instructions that apply to the changes in %s:" % name)]
     for instruction in matched:
-        parts.append(f"\n## {instruction['id']}: {instruction.get('description', '')}")
         lines = [str(hit["line"]) for hit in instruction.get("why", []) if hit.get("line")]
-        if lines:
-            parts.append(f"Triggered at line {', '.join(lines)}.")
-        if instruction.get("body"):
-            parts.append(instruction["body"].strip())
-    text = "\n".join(parts)
-    if len(text) > MAX_CONTEXT:
-        text = text[:MAX_CONTEXT] + "\n[cut: run `trigger-based-context-injection check --body` for the rest]"
+        where = " (line %s)" % ", ".join(lines) if lines else ""
+        parts.append(
+            clean("- %s: %s%s" % (instruction["id"], instruction.get("description", ""), where))
+        )
+    parts.extend("Problem: " + note for note in notes)
+    text = "\n".join(parts)[: MAX_CONTEXT // 2]
+    cut = []
+    for instruction in matched:
+        body = (instruction.get("body") or "").strip()
+        if not body:
+            continue
+        section = "\n\n## %s\n%s" % (clean(instruction["id"]), body)
+        if len(text) + len(section) > MAX_CONTEXT:
+            cut.append(clean(instruction.get("file", instruction["id"])))
+        else:
+            text += section
+    if cut:
+        text += "\n\n[too long to include, so read these files: %s]" % ", ".join(cut)
     return text
 
 
-def context_for(event: Dict[str, Any]) -> Optional[str]:
+def report_for(event):
+    """(file name, report) for the edited file, or None when there is nothing to check."""
     tool_input = event.get("tool_input") or {}
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not file_path:
         return None
-    path = (Path(event.get("cwd") or ".") / file_path).resolve()
-    if not path.is_file():
+    path = os.path.realpath(os.path.join(event.get("cwd") or ".", file_path))
+    instructions = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_INSTRUCTIONS", ".instructions")
+    # Most projects have no instructions: leave before starting Git.
+    folder = os.path.dirname(path)
+    while not os.path.isdir(os.path.join(folder, instructions)):
+        if folder == os.path.dirname(folder):
+            return None
+        folder = os.path.dirname(folder)
+    if not os.path.isfile(path):
         return None
 
-    top = git(path.parent, "rev-parse", "--show-toplevel")
+    top = git(os.path.dirname(path), "rev-parse", "--show-toplevel")
     if top.returncode != 0:
         return None
-    root = Path(os.fsdecode(top.stdout.rstrip(b"\n"))).resolve()
-    instructions = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_INSTRUCTIONS", ".instructions")
-    if not (root / instructions).is_dir():
+    root = os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n")))
+    if not os.path.isdir(os.path.join(root, instructions)):
         return None
 
-    name = path.relative_to(root).as_posix()
+    name = os.path.relpath(path, root).replace(os.sep, "/")
     diff = file_diff(root, name)
     if not diff:
         return None
-    matched = matched_instructions(root, instructions, diff)
-    return describe(name, matched) if matched else None
+    report = check_in_process(root, instructions, diff)
+    if report is None:
+        report = check_with_command(root, instructions, diff)
+    return name, report
 
 
-def main() -> int:
+def emit(context=None, warning=None):
+    output = {}
+    if context:
+        output["hookSpecificOutput"] = {
+            "hookEventName": "PostToolUse",
+            "additionalContext": context,
+        }
+    if warning:
+        output["systemMessage"] = warning
+    if output:
+        print(json.dumps(output))
+
+
+def main():
     try:
-        context = context_for(json.load(sys.stdin))
-        if context:
-            output = {"hookEventName": "PostToolUse", "additionalContext": context}
-            print(json.dumps({"hookSpecificOutput": output}))
+        # Bytes: the event is UTF-8 whatever the console's encoding is.
+        found = report_for(json.load(sys.stdin.buffer))
+        if found:
+            name, report = found
+            wrong = problems(report)
+            warning = "trigger-based-context-injection: " + "; ".join(wrong) if wrong else None
+            emit(describe(name, report), warning and warning[:1000])
     except Exception as error:  # an advisory hook must not disturb the session
-        print(f"trigger-based-context-injection hook: {error}", file=sys.stderr)
+        message = clean("trigger-based-context-injection hook failed: %s" % error)[:1000]
+        emit(message + "\nNo instructions were checked for this edit.", message)
     return 0
 
 

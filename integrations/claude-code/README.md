@@ -17,7 +17,7 @@ ask for.
    ```
 
 3. Put your instructions in `.instructions/` in your project. In projects without that folder, the
-   plugin does nothing.
+   hook does nothing.
 
 Instruction text from a project is shown to Claude, so only use it in projects you trust.
 
@@ -43,4 +43,8 @@ Never build a shell string from input. Pass the arguments as a list.
 - It sees edits made with the Edit, Write and NotebookEdit tools, not files changed by shell
   commands.
 - It adds an instruction again on each matching edit.
-- It truncates what it adds at 8,000 characters.
+- It lists every match first, then as much instruction text as fits in about 8,000 characters,
+  and names the files it left out.
+- It runs the check in its own process when `python3` can import the package, and otherwise runs
+  the command.
+- If it fails, or an instruction is broken, it shows you a message.

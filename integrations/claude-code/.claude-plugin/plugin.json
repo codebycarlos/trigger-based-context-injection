@@ -1,6 +1,6 @@
 {
   "name": "trigger-based-context-injection",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Gives Claude only the written instructions that your change triggers: after each edit, and when you ask for a review.",
   "author": { "name": "Carlos Vieira" },
   "homepage": "https://github.com/codebycarlos/trigger-based-context-injection",

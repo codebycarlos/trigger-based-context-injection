@@ -47,7 +47,7 @@ You'll need git and Python 3.9 or later.
 ### Install
 
 ```sh
-pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.1.0
+pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.2.0
 ```
 
 If `pip` refuses, the [guide](docs/guide.md#install) shows how to use a virtual environment.
@@ -58,7 +58,7 @@ From a git repo that has at least one commit:
 
 ```sh
 mkdir .instructions
-curl -o .instructions/destructive-sql.md https://raw.githubusercontent.com/codebycarlos/trigger-based-context-injection/v0.1.0/examples/instructions/data/destructive-sql.md
+curl -o .instructions/destructive-sql.md https://raw.githubusercontent.com/codebycarlos/trigger-based-context-injection/v0.2.0/examples/instructions/data/destructive-sql.md
 echo 'DROP TABLE drafts;' > cleanup.sql
 git add -N cleanup.sql
 git diff HEAD | trigger-based-context-injection check --body

@@ -5,7 +5,8 @@
 # error (exit 2) does block it. `git commit --no-verify` skips the hook.
 #
 # To use it, copy this file to .git/hooks/pre-commit and make it executable.
-# If the package is not installed for python3, point the hook at its checkout:
+# Without it, python3 imports the installed package, or else runs the command on your PATH.
+# If neither is installed, point the hook at its checkout:
 #   git config trigger-based-context-injection.home /path/to/trigger-based-context-injection
 # The instructions directory is .instructions unless set with `git config trigger-based-context-injection.instructions DIR`.
 set -eu
@@ -22,15 +23,24 @@ trap 'rm -f "$diff_file"' EXIT
 trap 'exit 130' HUP INT TERM
 
 # Explicit flags, so that user diff settings cannot change what is parsed.
-git diff --cached --no-color --no-ext-diff --no-textconv --find-renames \
-    --submodule=short     --src-prefix=a/ --dst-prefix=b/ >"$diff_file"
+git diff --cached --no-color --no-ext-diff --no-textconv --text --find-renames \
+    --submodule=short --src-prefix=a/ --dst-prefix=b/ >"$diff_file"
 
 # The working directory is dropped from sys.path, so that files in the
 # repository being committed cannot shadow the package or the standard library.
-python3 -c 'import sys
-sys.path[:] = [p for p in sys.path if p]
+python3 -c 'import os, sys
+here = os.getcwd()
+sys.path[:] = [p for p in sys.path if p and os.path.abspath(p) != here]
 home = sys.argv.pop(1)
 if home:
-    sys.path.insert(0, home + "/src")
-from trigger_based_context_injection.cli import main
+    sys.path.insert(0, os.path.abspath(home) + "/src")
+try:
+    from trigger_based_context_injection.cli import main
+except ImportError:
+    import shutil
+    command = shutil.which("trigger-based-context-injection")
+    if home or not command:
+        sys.stderr.write("pre-commit: trigger-based-context-injection is not installed; see its guide\n")
+        raise SystemExit(2)
+    os.execv(command, [command] + sys.argv[1:])
 raise SystemExit(main())' "$home" check --instructions "$instructions" --diff "$diff_file"
