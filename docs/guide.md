@@ -7,7 +7,7 @@ Trigger-based context injection picks the instructions a diff triggers.
 Install a released version, so an update can't change things under you:
 
 ```sh
-pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.2.0
+pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.3.0
 ```
 
 [Releases](https://github.com/codebycarlos/trigger-based-context-injection/releases) lists the versions.

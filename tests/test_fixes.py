@@ -183,7 +183,7 @@ class Usability(Folder):
     def test_version(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(["--version"]), 0)
-        self.assertIn("0.2.0", out.getvalue())
+        self.assertIn("0.3.0", out.getvalue())
 
 
 if __name__ == "__main__":
