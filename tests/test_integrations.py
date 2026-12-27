@@ -81,6 +81,21 @@ class Hook(Repository):
         self.write("b.py", "needle\n")
         self.assertEqual(self.hook("b.py"), {})
 
+    def test_unless_changed_sees_the_other_changed_files(self):
+        self.write(".instructions/r.md", "---\nadded: ['needle']\nunless_changed: ['tests/**']\n---\nTest it.\n")
+        self.write("a.py", "x\n")
+        self.write("tests/test_a.py", "x\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "c")
+        self.write("a.py", "needle\n")
+        os.utime(self.repo / "tests/test_a.py", (1, 1))  # touched is not changed
+        self.assertIn("Test it.", self.context("a.py"))
+        self.write("tests/test_a.py", "y\n")
+        self.assertEqual(self.hook("a.py"), {})
+        del self.env["TRIGGER_BASED_CONTEXT_INJECTION_HOME"]
+        self.command()
+        self.assertEqual(self.hook("a.py"), {})
+
     def test_the_repository_cannot_shadow_modules(self):
         self.write("json.py", "raise SystemExit('shadowed')\n")
         self.write("a.py", "needle\n")

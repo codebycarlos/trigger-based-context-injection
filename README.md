@@ -5,9 +5,9 @@ as one you're asking it to review.**
 
 ## The problem
 
-AI tools read a limited amount of text at once, called the "context". Put every rule you have into
+AI tools read a limited amount of text at once, called the "context". Put every instruction you have into
 it and it fills up quickly. It's also more expensive, since you usually pay for every bit of text the
-model reads (measured in "tokens"), and the one rule your change needs can get lost among the rest.
+model reads (measured in "tokens"), and the one instruction your change needs can get lost among the rest.
 
 ## How it works
 
@@ -25,7 +25,7 @@ a typo somewhere else and it doesn't.
 ## Isn't this what `CLAUDE.md` or `AGENTS.md` do?
 
 Files like `CLAUDE.md` and `AGENTS.md` are usually read in full every time, whatever you're working
-on. Some tools can also load rules by file path, such as Claude Code's `.claude/rules`, Cursor's
+on. Some tools can also load instructions by file path, such as Claude Code's `.claude/rules`, Cursor's
 rules and Copilot's instruction files. If that's enough for you, use it.
 
 This technique goes a step further and looks at the lines you actually changed, so two edits to the
@@ -33,24 +33,24 @@ same file can get different instructions. It also tells you why each one was pic
 
 ## What you could use it for
 
-The main use is making sure a skill or agent is given your rules for the change in front of it, such
+The main use is making sure a skill or agent is given your instructions for the change in front of it, such
 as a code review.
 
-Without this, a review skill can load every rule, or hope the model picks the right ones to read.
-With it, code checks the diff and hands the model each rule whose trigger matches.
+Without this, a review skill can load every instruction, or hope the model picks the right ones to
+read. With it, code checks the diff and hands the model each instruction whose trigger matches.
 
 For example, you ask for a review of a change that drops a database column and removes an assertion
 (a check) from a test:
 
 1. The review skill runs the check on the diff.
-2. The check matches the rules for destructive SQL and removed assertions.
-3. The model reviews the change with those rules in front of it, and names the rule behind each
+2. The check matches the instructions for destructive SQL and removed assertions.
+3. The model reviews the change with those in front of it, and names the instruction behind each
    point.
 
 The Claude Code plugin includes this as a
 [review skill](integrations/claude-code/skills/review-with-instructions/SKILL.md), and a hook that
-gives Claude the matching rules while it edits. The [example instructions](examples/instructions/)
-show more rules.
+gives Claude the matching instructions while it edits. There are more
+[example instructions](examples/instructions/) too.
 
 ## Getting started
 
@@ -80,7 +80,7 @@ You should see the instruction, why it was picked and its text. It only prints: 
 any AI. To remove the trial files afterwards:
 
 ```sh
-git rm --cached cleanup.sql && rm cleanup.sql .instructions/destructive-sql.md
+git rm --cached cleanup.sql && rm cleanup.sql .instructions/destructive-sql.md && rmdir .instructions
 ```
 
 ### Write your own instruction

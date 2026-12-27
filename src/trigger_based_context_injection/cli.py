@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from . import __version__
 from .diff import DiffError, FileChange, parse_diff, parse_path_list
 from .lint import Finding, lint_instruction, lint_instructions
-from .match import MAX_LINE, Match, Trace, evaluate_file, match_instructions
+from .match import MAX_LINE, TIME_LIMIT, Match, Trace, evaluate_file, match_instructions
 from .instructions import (
     Instruction,
     InstructionError,
@@ -63,6 +63,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="match instructions against a diff and lint them",
     )
     check.add_argument("--body", action="store_true", help="include instruction text in the output")
+    check.add_argument(
+        "--also-changed",
+        metavar="FILE",
+        help="list of other changed paths, counted only for unless_changed",
+    )
+    check.add_argument(
+        "--time-limit",
+        type=float,
+        default=TIME_LIMIT,
+        metavar="SECONDS",
+        help="stop searching after this long (default: %(default)g)",
+    )
     check.set_defaults(run=cmd_check)
 
     lint = commands.add_parser("lint", parents=[instructions, output], help="reject weak triggers")
@@ -297,9 +309,15 @@ def _emit(report: Dict[str, Any], output_format: str) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     instruction_set = _load(args)
     changes = read_changes(args)
+    also_changed: List[str] = []
+    if args.also_changed:
+        listed = parse_path_list(read_diff(args.also_changed))
+        also_changed = [change.paths[0] for change in listed]
     errors: List[Tuple[Instruction, str]] = []
     gaps: List[Tuple[str, str, str]] = []
-    matches = match_instructions(instruction_set.instructions, changes, errors, gaps)
+    matches = match_instructions(
+        instruction_set.instructions, changes, errors, gaps, also_changed, args.time_limit
+    )
     report = to_report(
         matches,
         lint_instructions(instruction_set),

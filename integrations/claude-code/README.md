@@ -30,19 +30,23 @@ Ask Claude to "review my current changes".
 The hook runs after each file edit, not before. It compares that file with the last commit and
 adds the triggered instructions to what Claude reads.
 
-When Claude adds a `shell=True` line to `src/run.py`, the hook hands it this:
+When Claude adds a `shell=True` line to `src/run.py`, with the
+[`no-shell-true` example](../../examples/instructions/python/no-shell-true.md) in `.instructions/`,
+the hook hands it this:
 
 ```text
 Written instructions that apply to the changes in src/run.py:
+- no-shell-true: Pass subprocess arguments as a list (line 2)
 
-## no-shell-true: Pass subprocess arguments as a list
-Triggered at line 2.
-Never build a shell string from input. Pass the arguments as a list.
+## no-shell-true
+Pass arguments as a list so that no shell parses them.
 ```
 
 - It sees edits made with the Edit, Write and NotebookEdit tools, not files changed by shell
   commands.
 - It adds an instruction again on each matching edit.
+- It reads the names of your other changed files too, so `unless_changed` works. With an older
+  installed command it only sees the edited file.
 - It lists every match first, then as much instruction text as fits in about 8,000 characters,
   and names the files it left out.
 - It runs the check in its own process when `python3` can import the package, and otherwise runs

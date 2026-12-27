@@ -139,6 +139,8 @@ untested  untested: no skip example  [examples/weak-instructions/untested.md]
 - Patterns cannot read binary or UTF-16 files, and see only the first 10,000 characters of a
   line. Both are listed under `Not checked:`.
 - A new file that Git does not track yet is not in `git diff HEAD`.
+- A run stops searching after 15 seconds (`--time-limit` changes this) and names each
+  instruction it did not check.
 - A regular expression that backtracks too long stops the run. This protection is partial
   outside Unix, so trust instruction files as you trust code.
 - Matching by path and content is not new. The

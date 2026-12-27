@@ -6,6 +6,9 @@ thread). Elsewhere, patterns with a risky shape are refused before they run; tha
 check is a heuristic and misses some patterns that run for ever, such as `(a|a)*b`.
 Signals do not interrupt every search promptly, so only the first MAX_LINE characters
 of a line are searched, and the cut is reported.
+
+Many slow searches can each stay within that limit, so a run also has a deadline. An
+instruction that reaches it is reported as not run.
 """
 
 from __future__ import annotations
@@ -13,8 +16,9 @@ from __future__ import annotations
 import re
 import signal
 import threading
+import time
 from bisect import bisect_right
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Callable, Iterator, List, Optional, Pattern, Sequence, Tuple, TypeVar
@@ -30,6 +34,7 @@ except ImportError:
 # CPU seconds. A single search is stopped after between one and two of these.
 SEARCH_BUDGET = 1.0
 TEXT_TICKS = 5  # a search over all of a file's lines gets this many budgets
+TIME_LIMIT = 15.0  # wall-clock seconds for all the searches of one run
 MAX_LINE = 10_000  # characters of a line that are searched; bounds quadratic patterns
 MAX_TEXT = 200  # characters of a matched line that are reported
 UNREADABLE = "binary or UTF-16 content, so patterns could not be tested"
@@ -122,9 +127,18 @@ class _Watchdog:
         self.stalled = 0
         self.ticks = 1
         self.current: Optional[Pattern[str]] = None
+        self.limit = 0.0
+        self.deadline = float("inf")
+
+    def check_deadline(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise MatchError(
+                f"not checked: the run reached its time limit of {self.limit:g} seconds"
+            )
 
     def tick(self, signum: int, frame: Any) -> None:
         if self.current is not None:
+            self.check_deadline()
             self.stalled = self.stalled + 1 if self.seen == self.count else 0
             if self.stalled >= self.ticks:
                 where = "one line" if self.ticks == 1 else "one file's lines"
@@ -140,6 +154,7 @@ class _Watchdog:
                 f"pattern {pattern.pattern!r} nests unbounded repeats and cannot be "
                 "time-limited here"
             )
+        self.check_deadline()
         self.count += 1
         self.stalled = 0
         self.ticks = ticks
@@ -153,6 +168,7 @@ class _Watchdog:
         # `run` without the extra calls: this is the hot path, once per line and pattern.
         if not self.armed and _is_risky(pattern.pattern, pattern.flags):
             self.run(pattern, lambda: None)  # raises
+        self.check_deadline()
         self.count += 1
         self.stalled = 0
         self.ticks = 1
@@ -268,12 +284,13 @@ def _pattern_hits(
     return hits, cancelled
 
 
-def _other_changed(instruction: Instruction, changes: Sequence[FileChange]) -> bool:
+def _other_changed(
+    instruction: Instruction, changes: Sequence[FileChange], also_changed: Sequence[str] = ()
+) -> bool:
     """Whether `unless_changed` rules the instruction out. Once per diff, not once per file."""
     return bool(instruction.unless_changed) and any(
         _matching_glob(instruction.unless_changed, path)
-        for other in changes
-        for path in other.paths
+        for path in [*(p for other in changes for p in other.paths), *also_changed]
     )
 
 
@@ -336,6 +353,8 @@ def match_instruction(
     instruction: Instruction,
     changes: Sequence[FileChange],
     gaps: Optional[List[Tuple[str, str, str]]] = None,
+    also_changed: Sequence[str] = (),
+    dog: Optional[_Watchdog] = None,
 ) -> Optional[Match]:
     """Return None if the instruction does not apply.
 
@@ -345,8 +364,8 @@ def match_instruction(
     """
     if not changes and instruction.always and instruction.empty_diff:
         return Match(instruction, ())
-    with _watchdog() as dog:
-        others = _other_changed(instruction, changes)
+    with _watchdog() if dog is None else nullcontext(dog) as dog:
+        others = _other_changed(instruction, changes, also_changed)
         traces = [_evaluate(instruction, change, others, dog) for change in changes]
     if gaps is not None:
         gaps.extend((instruction.id, t.path, t.gap) for t in traces if t.gap)
@@ -363,23 +382,31 @@ def match_instructions(
     changes: Sequence[FileChange],
     errors: Optional[List[Tuple[Instruction, str]]] = None,
     gaps: Optional[List[Tuple[str, str, str]]] = None,
+    also_changed: Sequence[str] = (),
+    time_limit: float = TIME_LIMIT,
 ) -> Tuple[Match, ...]:
     """Matches sorted by instruction id.
 
     With `errors`, an instruction that cannot be run is added to it and the rest carry on.
     Without it, MatchError is raised.
+
+    `also_changed` lists paths that changed but are not in `changes`, for `unless_changed`.
+    After `time_limit` seconds, each instruction that still has to search cannot be run.
     """
     matches = []
-    for instruction in sorted(instructions, key=lambda r: r.id):
-        try:
-            found = match_instruction(instruction, changes, gaps)
-        except MatchError as error:
-            if errors is None:
-                raise
-            errors.append((instruction, str(error)))
-            continue
-        if found is not None:
-            matches.append(found)
+    with _watchdog() as dog:
+        dog.limit = time_limit
+        dog.deadline = time.monotonic() + time_limit
+        for instruction in sorted(instructions, key=lambda r: r.id):
+            try:
+                found = match_instruction(instruction, changes, gaps, also_changed, dog)
+            except MatchError as error:
+                if errors is None:
+                    raise
+                errors.append((instruction, str(error)))
+                continue
+            if found is not None:
+                matches.append(found)
     return tuple(matches)
 
 

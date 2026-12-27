@@ -2,7 +2,7 @@
 """Claude Code PostToolUse hook: tell the assistant which instructions its edit triggers.
 
 It diffs the edited file against HEAD, checks that diff and returns the matching instructions as
-extra context. It never blocks a tool call. A failure is reported in `systemMessage`.
+extra context. The names of other changed files are passed on, for `unless_changed`. It never blocks a tool call. A failure is reported in `systemMessage`.
 
 The plugin's hooks.json runs it. It runs the check in its own process when the package can be
 imported, and otherwise uses the `trigger-based-context-injection` command on your PATH.
@@ -24,6 +24,7 @@ import json  # noqa: E402
 
 MAX_CONTEXT = 8000
 TIMEOUT = 10
+CHECK_TIMEOUT = 20  # longer than the command's own time limit, so that it can report
 
 DIFF_FLAGS = [
     "--no-color",
@@ -75,7 +76,24 @@ def file_diff(root, name):
     return result.stdout
 
 
-def check_in_process(root, instructions, diff):
+def changed_files(root):
+    """Every changed or untracked path, so `unless_changed` sees more than the edited file."""
+    # Unlike `diff --name-only`, `status` leaves out files that were only touched.
+    result = git(
+        root,
+        "--no-optional-locks",  # or `status` rewrites the index
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace").strip())
+    return [row[3:].decode("utf-8", "replace") for row in result.stdout.split(b"\0") if row]
+
+
+def check_in_process(root, instructions, diff, others):
     """The report from the imported package, or None if it cannot be imported."""
     home = os.environ.get("TRIGGER_BASED_CONTEXT_INJECTION_HOME")
     if home:
@@ -92,26 +110,37 @@ def check_in_process(root, instructions, diff):
     loaded = cli.load_instructions([Path(instructions)])
     changes = diffs.parse_diff(diff.decode("utf-8", "replace"))
     errors, gaps = [], []
-    matches = match.match_instructions(loaded.instructions, changes, errors, gaps)
+    # An installed package from before `TIME_LIMIT` takes neither the paths nor a deadline.
+    extra = {"also_changed": others} if hasattr(match, "TIME_LIMIT") else {}
+    matches = match.match_instructions(loaded.instructions, changes, errors, gaps, **extra)
     # Broken instructions only: linting the rest is for `check` and `lint`, not every edit.
     broken = [lint.Finding(b.id, b.file, "invalid", b.error) for b in loaded.broken]
     return cli.to_report(matches, broken, loaded.skipped, True, errors, gaps)
 
 
-def check_with_command(root, instructions, diff):
+def check_with_command(root, instructions, diff, others):
     import shutil
     import subprocess
+    import tempfile
 
     command = shutil.which("trigger-based-context-injection")
     if not command:
         raise RuntimeError("the trigger-based-context-injection command is not on your PATH")
-    result = subprocess.run(
-        [command, "check", "--instructions", instructions, "--format", "json", "--body"],
-        cwd=root,
-        input=diff,
-        capture_output=True,
-        timeout=TIMEOUT,
-    )
+    args = [command, "check", "--instructions", instructions, "--format", "json", "--body"]
+
+    def run(*extra):
+        return subprocess.run(
+            [*args, *extra], cwd=root, input=diff, capture_output=True, timeout=CHECK_TIMEOUT
+        )
+
+    with tempfile.TemporaryDirectory() as folder:
+        listed = os.path.join(folder, "changed")
+        with open(listed, "w", encoding="utf-8") as out:
+            out.write("".join(name + "\n" for name in others))
+        result = run("--also-changed", listed)
+        # An older command does not know the option.
+        if result.returncode == 2 and not result.stdout and b"--also-changed" in result.stderr:
+            result = run()
     # 1 means findings and 2 can mean one instruction failed; both still print a report.
     if result.returncode not in (0, 1, 2) or not result.stdout:
         raise RuntimeError(result.stderr.decode("utf-8", "replace").strip())
@@ -195,9 +224,10 @@ def report_for(event):
     diff = file_diff(root, name)
     if not diff:
         return None
-    report = check_in_process(root, instructions, diff)
+    others = changed_files(root)
+    report = check_in_process(root, instructions, diff, others)
     if report is None:
-        report = check_with_command(root, instructions, diff)
+        report = check_with_command(root, instructions, diff, others)
     return name, report
 
 

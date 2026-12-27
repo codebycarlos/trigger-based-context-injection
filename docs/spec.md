@@ -93,7 +93,8 @@ all. A trigger key that is present but empty is an error; `match`, `skip` and `a
 - `any_change` is an alternative to the patterns: `paths` still limits where the patterns are
   tested, not `any_change`. `exclude` limits both. It needs at least one pattern, because
   without one `paths` already does this.
-- `unless_changed` is tested against every path in the diff, including the file itself and
+- `unless_changed` is tested against every path in the diff, and every path listed with
+  `check --also-changed FILE`, including the file itself and
   both names of a rename.
 - Without patterns, any change to a matching path applies, including delete, rename,
   binary and mode-only changes. Renames and copies test the old and new paths; either
@@ -245,7 +246,11 @@ Python `re` has no timeout, so each search runs under a CPU-time
 limit (a search over a file's joined lines gets five times as long) on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are
 refused, which misses some patterns that run for ever, such as `(a|a)*b`. Either case is an error
 with exit code 2, never a silent non-match. A signal does not interrupt every search promptly,
-which is why long lines are cut. Trust instruction files as you trust code.
+which is why long lines are cut.
+
+All the searches of one run also share a deadline of 15 wall-clock seconds, which
+`check --time-limit SECONDS` changes. An instruction that still has to search after it is listed
+under `errors` as not checked, with exit code 2. Trust instruction files as you trust code.
 
 ## Later, not in the first version
 

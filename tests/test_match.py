@@ -1,5 +1,6 @@
 import re
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -109,6 +110,20 @@ class Backtracking(unittest.TestCase):
         for source in (r"(\w+\.)+\w+", r"a+b+", r"(ab)+", r"\bfoo\(.*=True", r"(a+){3}"):
             self.assertFalse(match._is_risky(source, 0), source)
 
+
+class Deadline(unittest.TestCase):
+    def test_slow_searches_share_one_time_limit(self):
+        slow = instruction("slow", added=("[a-z]+=",))
+        always = instruction("then", always=True)
+        lines = tuple(Line("added", n, "a" * 10_000) for n in range(1, 101))
+        errors = []
+        started = time.monotonic()
+        found = match.match_instructions(
+            [slow, always], [FileChange("a", "a", lines)], errors, time_limit=0.2
+        )
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual([m.instruction.id for m in found], ["then"])
+        self.assertIn("not checked", errors[0][1])
 
 if __name__ == "__main__":
     unittest.main()
