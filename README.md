@@ -166,17 +166,6 @@ It uses the instructions in your project's `.instructions/` folder. Claude reads
 
 Before 1.0, a new minor version may change how things behave. [Releases](https://github.com/codebycarlos/trigger-based-context-injection/releases) lists them.
 
-<details>
-<summary>Work on the code</summary>
-
-It uses the Python standard library only. From a checkout, run the tests with:
-
-```sh
-PYTHONPATH=src python3 -m unittest discover -s tests
-```
-
-</details>
-
 ## Licence
 
 [MIT](LICENSE).
