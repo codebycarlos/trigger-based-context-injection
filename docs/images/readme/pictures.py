@@ -23,7 +23,7 @@ CSS = """
 --pick:#12294a;--pickl:#316dca;--add:#12311d;--addt:#56d364;--del:#3c1618;--delt:#ff7b72;
 --warn:#e3b341;--shadow:0 10px 30px rgba(0,0,0,.45)}
 :root{--b1:#d3e2fb;--b2:#e8effc;--p:#b4ccf3;--lit:#7ea6e8}
-.dark:root{--b1:#142a50;--b2:#10203c;--p:#21406f;--lit:#3c69ad}
+.dark{--b1:#142a50;--b2:#10203c;--p:#21406f;--lit:#3c69ad}
 *{box-sizing:border-box;margin:0}
 html,body{background:transparent}
 body{font:14px/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--fg)}
