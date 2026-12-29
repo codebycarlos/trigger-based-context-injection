@@ -1,72 +1,38 @@
-# Trigger-based context injection
+<h1 align="center">
+  <img src="docs/images/readme/icon.svg" width="56" alt=""><br>
+  Trigger-based context injection
+</h1>
 
-**This is a technique for giving an AI model only the instructions that matter for a change, such
-as one you're asking it to review.**
+<p align="center">
+  Give an AI model only the instructions that matter for the change in front of it.<br>
+  You say when each one applies. Ordinary code checks your diff and picks them, not the model.
+</p>
 
-## The problem
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#with-the-command-alone">Command alone</a> ·
+  <a href="#with-your-ai-tool">With your AI tool</a> ·
+  <a href="examples/instructions/">Examples</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="#docs">Docs</a>
+</p>
 
-AI tools read a limited amount of text at once, called the "context". Put every instruction you have into
-it and it fills up quickly. It's also more expensive, since you usually pay for every bit of text the
-model reads (measured in "tokens"), and the one instruction your change needs can get lost among the rest.
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/hero-dark.png">
+  <img src="docs/images/readme/hero-light.png" width="880" alt="A change drops a database column. Code checks five triggers, picks two, and the model reads only those two instructions.">
+</picture>
+</p>
 
-## How it works
+## Install
 
-1. You write each instruction once and say when it applies. That condition is the "trigger".
-2. You change something, for example you edit a file.
-3. Regular code (not the model) checks the change against every trigger.
-4. Only the instructions that match get given to the model.
-
-Say you want a rollback plan (how to undo it) any time someone drops a database column. The trigger
-is the words `DROP COLUMN` in a `.sql` file. Add those words and the model gets the instruction. Fix
-a typo somewhere else and it doesn't.
-
-![A change that drops a database column triggers three of five instructions, and only those three reach the model](docs/images/how-it-works.svg)
-
-## Isn't this what `CLAUDE.md` or `AGENTS.md` do?
-
-Files like `CLAUDE.md` and `AGENTS.md` are usually read in full every time, whatever you're working
-on. Some tools can also load instructions by file path, such as Claude Code's `.claude/rules`, Cursor's
-rules and Copilot's instruction files. If that's enough for you, use it.
-
-This technique goes a step further and looks at the lines you actually changed, so two edits to the
-same file can get different instructions. It also tells you why each one was picked.
-
-## What you could use it for
-
-The main use is making sure a skill or agent is given your instructions for the change in front of it, such
-as a code review.
-
-Without this, a review skill can load every instruction, or hope the model picks the right ones to
-read. With it, code checks the diff and hands the model each instruction whose trigger matches.
-
-For example, you ask for a review of a change that drops a database column and removes an assertion
-(a check) from a test:
-
-1. The review skill runs the check on the diff.
-2. The check matches the instructions for destructive SQL and removed assertions.
-3. The model reviews the change with those in front of it, and names the instruction behind each
-   point.
-
-The Claude Code plugin includes this as a
-[review skill](integrations/claude-code/skills/review-with-instructions/SKILL.md), and a hook that
-gives Claude the matching instructions while it edits. There are more
-[example instructions](examples/instructions/) too.
-
-## Getting started
-
-You'll need git and Python 3.9 or later.
-
-### Install
+You need git and Python 3.9 or later.
 
 ```sh
 pip install git+https://github.com/codebycarlos/trigger-based-context-injection.git@v0.3.0
 ```
 
-If `pip` refuses, the [guide](docs/guide.md#install) shows how to use a virtual environment.
-
-### Try it
-
-From a git repo that has at least one commit:
+If `pip` refuses, [use a virtual environment](docs/guide.md#install). Then try it in a git repo that has at least one commit:
 
 ```sh
 mkdir .instructions
@@ -76,56 +42,143 @@ git add -N cleanup.sql
 git diff HEAD | trigger-based-context-injection check --body
 ```
 
-You should see the instruction, why it was picked and its text. It only prints: it doesn't contact
-any AI. To remove the trial files afterwards:
+It prints the instruction, why it was picked and its text.
+
+<details>
+<summary>Remove the trial files</summary>
 
 ```sh
 git rm --cached cleanup.sql && rm cleanup.sql .instructions/destructive-sql.md && rmdir .instructions
 ```
 
-### Write your own instruction
+</details>
 
-Each instruction is a markdown file. For example, this is
-[`destructive-sql.md`](examples/instructions/data/destructive-sql.md):
+## With the command alone
 
-```markdown
----
-description: Dropping data needs a rollback plan
-paths:
-  - '**/*.sql'
-added:
-  - '(?i)\bdrop\s+(table|column)\b'
-match:
-  - 'migrations/1.sql: DROP TABLE drafts;'
-  - 'db/x.sql: alter table t drop column c;'
-skip:
-  - 'db/x.sql: CREATE TABLE drafts (id int);'
----
-Write down how to restore what is dropped.
+The command reads a diff and prints text. It never contacts an AI, so any tool that reads text can use the result. The blue pictures need nothing else.
+
+### Your instructions file keeps growing, and the model reads all of it
+
+Files like `AGENTS.md` and `CLAUDE.md` are usually read in full on every task. You usually pay for all that text, and the one line you need can get lost in it.
+
+Here, each instruction is a small markdown file in `.instructions/` that [says when it applies](docs/guide.md#how-triggers-work). If one applies to every change, give it `always: true`.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/split-dark.png">
+  <img src="docs/images/readme/split-light.png" width="880" alt="An instruction file. The top says when it applies, examples in the middle test that, and the text at the bottom is what the model reads.">
+</picture>
+</p>
+
+Copy [this one](examples/instructions/data/destructive-sql.md) or start from the [other examples](examples/instructions/).
+
+### The same file needs different instructions for different edits
+
+Claude Code, Cursor and Copilot can already load instructions by file path. If that is enough for you, use it.
+
+This also looks at the lines you [added or removed](docs/guide.md#how-triggers-work). It can notice what is missing too, such as [code that changed without a test](docs/guide.md#how-triggers-work).
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/lines-dark.png">
+  <img src="docs/images/readme/lines-light.png" width="880" alt="Two edits to the same test file. Adding a sleep picks one instruction, and removing an assertion picks a different one.">
+</picture>
+</p>
+
+You can keep the path rules you have. It [reads all three formats](docs/spec.md#importing-path-only-instruction-formats), by path only.
+
+### You can't tell why an instruction was used, or why it wasn't
+
+`check` names the file, the line and the pattern behind each match. `explain` shows the first condition that failed.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/why-dark.png">
+  <img src="docs/images/readme/why-light.png" width="880" alt="The check command showing the line that triggered an instruction, above the explain command showing that no added line matched another one.">
+</picture>
+</p>
+
+### A trigger is wrong, and nothing tells you
+
+[`lint`](docs/guide.md#the-linter) tests each trigger against the examples you wrote beside it. It also reports triggers that would match almost anything.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/lint-dark.png">
+  <img src="docs/images/readme/lint-light.png" width="880" alt="The lint command listing five weak instructions, including a pattern that matches 87% of ordinary code lines and a misspelt key.">
+</picture>
+</p>
+
+## With your AI tool
+
+| Where | What you get |
+|---|---|
+| Any tool that reads text | The output of `check --body`, or [JSON](docs/spec.md#output) with `--format json` |
+| [Claude Code plugin](integrations/claude-code/) | Matching instructions as it edits, and a review you can ask for |
+| [Git pre-commit hook](integrations/pre-commit/pre-commit) | The matches for each commit. It blocks the commit if an instruction has a mistake |
+| [GitHub Actions example](integrations/ci/github-actions.yml) | The matches for each pull request, in the job summary |
+
+So far, the plugin is the only ready-made AI integration, and it is what the amber pictures show. Neither the hook nor the workflow calls an AI. They print the matches for people to read.
+
+### The AI should know while it edits, not afterwards
+
+After each file edit, the plugin compares the file with your last commit and [gives Claude the instructions that match](integrations/claude-code/README.md#while-it-edits). It never blocks an edit.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/editing-dark.png">
+  <img src="docs/images/readme/editing-light.png" width="880" alt="Claude adds a subprocess call, and is given the instruction to pass its arguments as a list.">
+</picture>
+</p>
+
+### You want a review that follows your own instructions
+
+Ask Claude to "review my current changes". The [review skill](integrations/claude-code/skills/review-with-instructions/SKILL.md) runs the check first, then asks Claude to name the instruction behind each point.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/review-dark.png">
+  <img src="docs/images/readme/review-light.png" width="880" alt="A made-up review with two points, each naming the instruction it came from.">
+</picture>
+</p>
+
+### Add the plugin
+
+[Install the command](#install) first, then run these in Claude Code:
+
+```text
+/plugin marketplace add codebycarlos/trigger-based-context-injection
+/plugin install trigger-based-context-injection@trigger-based-context-injection
 ```
 
-- `paths`: the files it's about.
-- `added`: patterns that an added line has to match.
-- `match` and `skip`: examples that should and shouldn't trigger it. Write at least two `match` and
-  one `skip`, and `lint` will check them for you.
-- The text at the bottom is what the model gets to read.
-
-If an instruction applies to every change, use `always: true` instead of triggers.
-
-## Go further
-
-- [Guide](docs/guide.md): every command, trigger and the linter (which checks your instructions for
-  mistakes).
-- [Claude Code plugin](integrations/claude-code/): the one ready-made AI integration so far. Any tool that
-  reads text can use the output.
-- [Pre-commit hook](integrations/pre-commit/) and [CI example](integrations/ci/): run it on every
-  commit or pull request.
-- [Specification](docs/spec.md) and [related tools](docs/spec.md#what-already-exists).
-- [Contributing](CONTRIBUTING.md) and the [MIT licence](LICENSE).
+It uses the instructions in your project's `.instructions/` folder. Claude reads their text, so only use it in projects you trust.
 
 ## Limits
 
-- It only matches text in changed lines, so it can pick the wrong instruction or miss one.
-- There has to be a change. Asking a question won't trigger anything.
+- It matches text and doesn't understand code, so it can pick the wrong instruction or miss one.
+- It needs a change to look at. Asking a question won't trigger anything.
 - Someone has to write the instructions and keep them up to date.
 - Nobody has measured yet whether it makes a model follow instructions better.
+
+## Docs
+
+[Guide](docs/guide.md) · [Specification](docs/spec.md) · [Related tools](docs/spec.md#what-already-exists) · [Contributing](CONTRIBUTING.md)
+
+Before 1.0, a new minor version may change how things behave. [Releases](https://github.com/codebycarlos/trigger-based-context-injection/releases) lists them.
+
+<details>
+<summary>Work on the code</summary>
+
+It uses the Python standard library only. From a checkout, run the tests with:
+
+```sh
+PYTHONPATH=src python3 -m unittest discover -s tests
+```
+
+</details>
+
+## Licence
+
+[MIT](LICENSE).
+
+This is an independent project, not made or endorsed by the companies behind the tools it names.
