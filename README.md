@@ -162,7 +162,7 @@ It uses the instructions in your project's `.instructions/` folder. Claude reads
 
 ## Docs
 
-[Guide](docs/guide.md) · [Specification](docs/spec.md) · [Related tools](docs/spec.md#what-already-exists) · [Contributing](CONTRIBUTING.md)
+[Guide](docs/guide.md) · [Specification](docs/spec.md) · [Related tools](docs/related.md) · [Contributing](CONTRIBUTING.md)
 
 Before 1.0, a new minor version may change how things behave. [Releases](https://github.com/codebycarlos/trigger-based-context-injection/releases) lists them.
 

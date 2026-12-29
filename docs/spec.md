@@ -5,26 +5,6 @@ and why". It matches file path globs and regular expressions over changed lines,
 linter rejects weak triggers. It uses the Python 3.9+ standard library only, calls no model
 and runs no network or subprocess code.
 
-## What already exists
-
-Checked against each project's public pages on 25 December 2026. Nothing was run.
-
-| Tool | What its pages say |
-|---|---|
-| [Continue rules](https://docs.continue.dev/customize/deep-dives/rules) | Markdown rules with `globs` and a content `regex`, applied to files provided as context |
-| [Hookify](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/hookify) | Markdown rules with regexes on commands, prompts, file paths and new text, run as Claude Code works; a rule can warn or block |
-| [Danger JS](https://danger.systems/js/) | Checks written in JavaScript or TypeScript that can read a pull request's changed files and their diffs |
-| [Semgrep](https://docs.semgrep.dev/writing-rules/testing-rules) | Code analysis rules, tested against annotated matching and non-matching code |
-| [pre-commit](https://pre-commit.com/) | `check-hooks-apply` and `check-useless-excludes` catch dead triggers |
-| [Claude Code](https://code.claude.com/docs/en/memory), [Cursor](https://cursor.com/docs/context/rules), [Copilot](https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions) | Instruction files scoped by path |
-
-[RuleMule](https://github.com/hjanuschka/rulemule) is in private preview and its public page
-does not say how it works, so no comparison is made.
-
-Matching by path and content is not new, and we do not claim it. What this project puts
-together is a model-free answer for a diff, the reason each instruction matched, and a linter for
-weak triggers. We have not shown that no other tool does the same.
-
 ## Instruction files
 
 One markdown file per instruction in an instructions directory (default `.instructions/`, searched
@@ -69,6 +49,17 @@ Pass arguments as a list.
 backslashes survive. Double-quoted strings take JSON escapes. Unknown keys, duplicate keys
 and any other syntax are errors, and an unknown key suggests a close known one or lists them
 all. A trigger key that is present but empty is an error; `match`, `skip` and `allow` may be empty.
+
+## Reading diffs
+
+Hunk lines are counted, so changed text starting `++` is not read as a header.
+Submodule rows from `--submodule=log` and `=diff` count as a change to that path. Path prefixes
+it does not recognise are an error, so run Git with `--src-prefix=a/ --dst-prefix=b/`.
+In `git format-patch` output it skips each commit message. The diff starts at the first
+`diff --git` line that has a Git header after it and a diffstat before it, or, with no
+diffstat, just a Git header after it. So with `--no-stat`, a whole diff quoted in a message
+is still read. It drops a byte order mark from a file's first line.
+It decodes Git's quoted paths and rejects combined (merge) diffs.
 
 ## Matching
 
@@ -218,29 +209,7 @@ empty `why`. A match made only from paths, because `--changed-files` was used, h
 numbers come from the new file for additions and the old file for removals. Instructions are
 sorted by id and hits by path, line and side. Fields are only added within a version.
 
-## Modules
-
-| Module | Owns |
-|---|---|
-| `src/trigger_based_context_injection/instructions.py` | Instruction files, frontmatter, imports, globs, examples |
-| `src/trigger_based_context_injection/diff.py` | Unified diff parsing |
-| `src/trigger_based_context_injection/match.py` | The one evaluator used by check, explain and example tests; no I/O |
-| `src/trigger_based_context_injection/lint.py` | Findings and the line corpus |
-| `src/trigger_based_context_injection/cli.py` | Arguments, I/O, rendering, exit codes |
-
-Dependencies point one way: `instructions` and `diff` import no sibling, `match` imports both,
-`lint` imports those three, `cli` imports all.
-
-The diff parser counts hunk lines, so changed text starting `++` is not read as a header.
-Submodule rows from `--submodule=log` and `=diff` count as a change to that path. Path prefixes
-it does not recognise are an error, so run Git with `--src-prefix=a/ --dst-prefix=b/`.
-In `git format-patch` output it skips each commit message. The diff starts at the first
-`diff --git` line that has a Git header after it and a diffstat before it, or, with no
-diffstat, just a Git header after it. So with `--no-stat`, a whole diff quoted in a message
-is still read. It drops a byte order mark from a file's first line.
-It decodes Git's quoted paths and rejects combined (merge) diffs.
-
-## Limits, to repeat in the guide
+## Limits
 
 Python `re` has no timeout, so each search runs under a CPU-time
 limit (a search over a file's joined lines gets five times as long) on Unix in the main thread. Elsewhere, patterns that nest unbounded repeats are
@@ -251,8 +220,3 @@ which is why long lines are cut.
 All the searches of one run also share a deadline of 15 wall-clock seconds, which
 `check --time-limit SECONDS` changes. An instruction that still has to search after it is listed
 under `errors` as not checked, with exit code 2. Trust instruction files as you trust code.
-
-## Later, not in the first version
-
-Breadth measured against Git history, globs checked against tracked files, `--base REF`,
-path-only matching for edit hooks, a `new` command and CI annotations.

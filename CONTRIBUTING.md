@@ -12,6 +12,16 @@ the specification in the same change.
 - `match.py` is the only evaluator and does no I/O.
 - Within one JSON output version, fields are only added.
 
+## Modules
+
+| Module | Owns |
+|---|---|
+| `src/trigger_based_context_injection/instructions.py` | Instruction files, frontmatter, imports, globs, examples |
+| `src/trigger_based_context_injection/diff.py` | Unified diff parsing |
+| `src/trigger_based_context_injection/match.py` | The one evaluator used by check, explain and example tests; no I/O |
+| `src/trigger_based_context_injection/lint.py` | Findings and the line corpus |
+| `src/trigger_based_context_injection/cli.py` | Arguments, I/O, rendering, exit codes |
+
 ## Tests
 
 Tests use `unittest` and live in `tests/`. From the repository root, run:

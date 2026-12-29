@@ -144,4 +144,4 @@ untested  untested: no skip example  [examples/weak-instructions/untested.md]
 - A regular expression that backtracks too long stops the run. This protection is partial
   outside Unix, so trust instruction files as you trust code.
 - Matching by path and content is not new. The
-  [specification](spec.md#what-already-exists) lists related tools.
+  [related tools page](related.md) compares them.
