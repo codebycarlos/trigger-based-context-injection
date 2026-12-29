@@ -118,7 +118,7 @@ You can keep the path rules you have. It [reads all three formats](docs/spec.md#
 | [Git pre-commit hook](integrations/pre-commit/pre-commit) | The matches for each commit. It blocks the commit if an instruction has a mistake |
 | [GitHub Actions example](integrations/ci/github-actions.yml) | The matches for each pull request, in the job summary |
 
-So far, the plugin is the only ready-made AI integration, and it is what the amber pictures show. Neither the hook nor the workflow calls an AI. They print the matches for people to read.
+So far, the plugin is the only ready-made AI integration. Neither the hook nor the workflow calls an AI. They print the matches for people to read.
 
 ### The AI should know while it edits, not afterwards
 

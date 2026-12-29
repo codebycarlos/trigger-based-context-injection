@@ -4,7 +4,6 @@
     python3 docs/images/readme/pictures.py --chrome /path/to/chrome-headless-shell [name ...]
 
 Needs Python 3.9 and any headless Chromium. Nothing is fetched from the network.
-Blue backdrops are for the command alone, amber ones for the Claude Code plugin.
 """
 
 import argparse
@@ -23,10 +22,8 @@ CSS = """
 .dark{--fg:#e6edf3;--mut:#9198a1;--card:#151b23;--line:#3d444d;--soft:#0d1117;--acc:#58a6ff;
 --pick:#12294a;--pickl:#316dca;--add:#12311d;--addt:#56d364;--del:#3c1618;--delt:#ff7b72;
 --warn:#e3b341;--shadow:0 10px 30px rgba(0,0,0,.45)}
-.blue{--b1:#d3e2fb;--b2:#e8effc;--p:#b4ccf3;--lit:#7ea6e8}
-.amber{--b1:#f6dfac;--b2:#fbf0d6;--p:#efcf8c;--lit:#dcaa48}
-.dark.blue{--b1:#142a50;--b2:#10203c;--p:#21406f;--lit:#3c69ad}
-.dark.amber{--b1:#46330f;--b2:#33260e;--p:#614716;--lit:#8f6a22}
+:root{--b1:#d3e2fb;--b2:#e8effc;--p:#b4ccf3;--lit:#7ea6e8}
+.dark:root{--b1:#142a50;--b2:#10203c;--p:#21406f;--lit:#3c69ad}
 *{box-sizing:border-box;margin:0}
 html,body{background:transparent}
 body{font:14px/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--fg)}
@@ -232,13 +229,13 @@ REVIEW = (
 )
 
 PICTURES = {
-    "hero": ("blue", 460, HERO),
-    "split": ("blue", 400, SPLIT),
-    "lines": ("blue", 270, LINES),
-    "why": ("blue", 420, WHY),
-    "lint": ("blue", 240, LINT),
-    "editing": ("amber", 270, EDITING),
-    "review": ("amber", 330, REVIEW),
+    "hero": (460, HERO),
+    "split": (400, SPLIT),
+    "lines": (270, LINES),
+    "why": (420, WHY),
+    "lint": (240, LINT),
+    "editing": (270, EDITING),
+    "review": (330, REVIEW),
 }
 
 
@@ -248,11 +245,11 @@ def main():
     parser.add_argument("names", nargs="*", help="pictures to draw (default: all)")
     args = parser.parse_args()
     for name in args.names or PICTURES:
-        tone, height, body = PICTURES[name]
+        height, body = PICTURES[name]
         for theme in ("light", "dark"):
             page = (
                 f'<!doctype html><meta charset="utf-8"><style>{CSS}</style>'
-                f'<body class="{theme} {tone}"><div class="pic" style="height:{height}px">'
+                f'<body class="{theme}"><div class="pic" style="height:{height}px">'
                 f'{pills(height)}<div class="stage">{body}</div></div>'
             )
             with tempfile.TemporaryDirectory() as folder:
